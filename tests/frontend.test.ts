@@ -1,0 +1,167 @@
+/** Frontend behavior: controller lifecycle, API errors, rendering, model notes. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GamePageController } from '../src/lib/frontend/gamePage.svelte';
+import { api, ApiError } from '../src/lib/frontend/api';
+import { escapeHtml, formatChatHtml } from '../src/lib/frontend/format';
+import { mergeReused, sameMessage } from '../src/lib/frontend/state';
+import { modelInfoFromRow, narratorModelNote } from '../src/lib/modelInfo';
+import type { SettingsPayload, StatePayload } from '../src/lib/frontend/types';
+
+const EMPTY_STATE: StatePayload = {
+	messages: [],
+	media: [],
+	can_undo_summary: false,
+	last_narrator_prompt_tokens: null,
+	recovery_message: null
+};
+
+const SETTINGS: SettingsPayload = {
+	narrator_parameters: { temperature: 0.75, max_completion_tokens: 8000 },
+	translation_language: 'Russian',
+	image_style: 'none',
+	text_model: 'narrator',
+	image_model: 'image',
+	key_configured: true,
+	key_source: 'keychain'
+};
+
+function json(data: unknown, status = 200): Response {
+	return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+describe('frontend formatting', () => {
+	it('formats supported markup and escapes injected HTML', () => {
+		expect(formatChatHtml('**bold** *italic* [note] <script>x</script>')).toBe(
+			'<strong>bold</strong> <em>italic</em> <span class="msg-note">[note]</span> &lt;script&gt;x&lt;/script&gt;'
+		);
+		expect(escapeHtml(`"stop" & it's <br>`)).toBe('&quot;stop&quot; &amp; it&#39;s &lt;br&gt;');
+	});
+
+	it('reuses unchanged records during state merge', () => {
+		const previous = [{ id: '1', role: 'user' as const, content: 'same' }];
+		const incoming = [{ id: '1', role: 'user' as const, content: 'same' }];
+		expect(mergeReused(previous, incoming, sameMessage)[0]).toBe(previous[0]);
+	});
+});
+
+describe('frontend api', () => {
+	it('reports status, detail and request id for a definite HTTP failure', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => new Response(
+			JSON.stringify({ detail: 'import rolled back' }),
+			{ status: 500, headers: { 'Content-Type': 'application/json', 'X-Request-ID': 'req-1' } }
+		)));
+		const error = await api('/import').catch((err: unknown) => err);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(500);
+		expect((error as Error).message).toBe('import rolled back [ID: req-1]');
+	});
+});
+
+describe('model catalog notes', () => {
+	it('shows price, privacy and flags from the catalog row', () => {
+		const info = modelInfoFromRow({
+			id: 'm',
+			name: 'Model M',
+			price_input: 0.45,
+			price_output: 3.2,
+			privacy: 'private',
+			uncensored: true,
+			context_tokens: 262144
+		});
+		expect(narratorModelNote(info)).toBe(
+			'in $0.45 / out $3.20 per 1M tokens · Private (private) · uncensored'
+		);
+	});
+});
+
+describe('game page controller', () => {
+	it('loads state and settings together and releases busy', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url === '/state') return json(EMPTY_STATE);
+			if (url === '/settings') return json(SETTINGS);
+			throw new Error(`unexpected ${url}`);
+		}));
+		const controller = new GamePageController();
+		await controller.initialize();
+
+		expect(controller.busy).toBe(false);
+		expect(controller.settings).toEqual(SETTINGS);
+		expect(controller.messages).toEqual([]);
+	});
+
+	it('keeps the composer draft when chat fails and reconciles state', async () => {
+		const fetchMock = vi.fn(async (url: string) => {
+			if (url === '/chat') return json({ detail: 'provider failed' }, 502);
+			if (url === '/state') return json(EMPTY_STATE);
+			throw new Error(`unexpected ${url}`);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const controller = new GamePageController();
+		controller.inputDraft = 'I look around.';
+
+		await controller.sendCurrent();
+
+		expect(controller.inputDraft).toBe('I look around.');
+		expect(controller.busy).toBe(false);
+		expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/state');
+	});
+
+	it('clears the draft and applies embedded state after a successful chat', async () => {
+		const state = { ...EMPTY_STATE, messages: [{ id: 'a', role: 'user' as const, content: 'I look.' }] };
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url === '/chat') return json({ message: { id: 'b', role: 'assistant', content: 'Reply' }, state });
+			throw new Error(`unexpected ${url}`);
+		}));
+		const controller = new GamePageController();
+		controller.inputDraft = 'I look.';
+
+		await controller.sendCurrent();
+
+		expect(controller.inputDraft).toBe('');
+		expect(controller.messages).toEqual(state.messages);
+	});
+
+	it('stop sends the cancellation request and aborts the active operation', async () => {
+		const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+		vi.stubGlobal('fetch', fetchMock);
+		const controller = new GamePageController();
+		controller.inputDraft = 'I wait.';
+		const pending = controller.sendCurrent();
+		const id = controller.operationId;
+		expect(controller.showStop).toBe(true);
+
+		controller.stopGeneration();
+
+		expect(fetchMock).toHaveBeenCalledWith(`/operations/${id}`, { method: 'DELETE' });
+		expect(controller.abortController?.signal.aborted).toBe(true);
+		void pending;
+	});
+
+	it('blocks actions after an import whose outcome is unknown and keeps drafts', async () => {
+		const fetchMock = vi.fn(async (url: string) => {
+			if (url === '/import') return json({ detail: 'commit unknown' }, 500);
+			throw new Error(`unexpected ${url}`);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const controller = new GamePageController();
+		controller.applyState({
+			...EMPTY_STATE,
+			messages: [{ id: 'old', role: 'user' as const, content: 'old' }]
+		});
+		controller.inputDraft = 'draft';
+		const file = { text: async () => JSON.stringify({ version: 2 }) } as unknown as File;
+		vi.stubGlobal('confirm', () => true);
+
+		await expect(controller.importHistory(file)).rejects.toThrow('Reload the page');
+
+		expect(controller.requiresReload).toBe(true);
+		expect(controller.inputDraft).toBe('draft');
+		expect(controller.messages).toHaveLength(1);
+	});
+});

@@ -2,9 +2,10 @@
  * Provider catalog and shared Venice request handling.
  * Port of backend/provider_api.py.
  */
-import { APPLICATION_USER_AGENT } from './config';
-import { getApiKey, type ProviderName } from './keyring';
-import { providerSettings, providerUrl, type AppSettings } from './settings';
+import { APPLICATION_USER_AGENT, VENICE_API_BASE } from './config';
+import { getApiKey } from './keyring';
+import type { AppSettings } from './settings';
+import { isPlainObject } from './guards';
 
 export class ProviderError extends Error {
 	constructor(message: string) {
@@ -100,16 +101,12 @@ export async function veniceRequest(
 	throw new Error('unreachable');
 }
 
-async function providerHeaders(provider: ProviderName): Promise<Record<string, string>> {
-	const key = await getApiKey(provider);
+async function providerHeaders(): Promise<Record<string, string>> {
+	const key = await getApiKey();
 	if (!key) {
-		throw new ProviderError(`API key for ${provider} is not configured; open Settings and save the key`);
+		throw new ProviderError('API key is not configured; open Settings and save the key');
 	}
 	return { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Python `a or b` truthiness (empty arrays/strings fall through). */
@@ -228,7 +225,7 @@ function catalogMetadata(row: Record<string, unknown>, item: Record<string, unkn
 	}
 }
 
-export function modelRows(payload: unknown, provider: ProviderName, kind: string): Record<string, unknown>[] {
+export function modelRows(payload: unknown, kind: string): Record<string, unknown>[] {
 	const rows: Record<string, unknown>[] = [];
 	const seen = new Set<string>();
 	for (const item of items(payload)) {
@@ -275,52 +272,50 @@ export function modelRows(payload: unknown, provider: ProviderName, kind: string
 		}
 		catalogMetadata(row, item);
 		rows.push(row);
-		MODEL_CAPABILITIES.set(`${provider}|${kind}|${modelId}`, { ...row });
+		MODEL_CAPABILITIES.set(`${kind}|${modelId}`, { ...row });
 	}
 	return rows;
 }
 
 export interface RefreshModelsResult {
-	provider: ProviderName;
 	models: Record<string, Record<string, unknown>[]>;
 	errors: Record<string, string>;
 }
 
 /** Fetch independent model lists for text and image generation. */
-export async function refreshModels(provider: ProviderName): Promise<RefreshModelsResult> {
+export async function refreshModels(): Promise<RefreshModelsResult> {
 	const result: Record<string, Record<string, unknown>[]> = {};
 	const errors: Record<string, string> = {};
 	const kinds = ['text', 'image'] as const;
 	const fetched = await Promise.all(
-		kinds.map((kind) => fetchModelRows(provider, kind, modelPath(provider, kind)))
+		kinds.map((kind) => fetchModelRows(kind, modelPath(kind)))
 	);
 	for (const [kind, rows, error] of fetched) {
 		result[kind] = rows;
 		if (error) errors[kind] = error;
 	}
-	return { provider, models: result, errors };
+	return { models: result, errors };
 }
 
-function modelPath(_provider: ProviderName, kind: string): string {
+function modelPath(kind: string): string {
 	return `/models?type=${kind}`;
 }
 
 async function fetchModelRows(
-	provider: ProviderName,
 	kind: string,
 	urlPath: string,
 	signal?: AbortSignal
 ): Promise<[string, Record<string, unknown>[], string | null]> {
 	try {
-		const response = await veniceRequest('GET', `${providerUrl(provider)}${urlPath}`, {
-			headers: await providerHeaders(provider),
+		const response = await veniceRequest('GET', `${VENICE_API_BASE}${urlPath}`, {
+			headers: await providerHeaders(),
 			timeoutSeconds: 30,
 			signal
 		});
 		if (response.status >= 400) {
 			throw new ProviderError(`model catalog request failed (HTTP ${response.status})`);
 		}
-		const rows = modelRows(await response.json(), provider, kind);
+		const rows = modelRows(await response.json(), kind);
 		return [kind, rows, null];
 	} catch (exc) {
 		if (signal?.aborted) throw exc;
@@ -329,8 +324,7 @@ async function fetchModelRows(
 }
 
 function selectedModelId(settings: AppSettings, kind: 'text' | 'image'): string {
-	const selected = providerSettings(settings);
-	return kind === 'text' ? selected.text_model : selected.image_model;
+	return kind === 'text' ? settings.text_model : settings.image_model;
 }
 
 /** Return the selected model row from the provider's live catalog. */
@@ -344,9 +338,8 @@ export async function selectedModelCapabilities(
 		throw new ProviderError(`${kind} model is not selected`);
 	}
 	const [, rows, error] = await fetchModelRows(
-		settings.active_provider,
 		kind,
-		modelPath(settings.active_provider, kind),
+		modelPath(kind),
 		signal
 	);
 	const row = rows.find((item) => item['id'] === modelId) ?? null;
@@ -363,5 +356,5 @@ export async function selectedModelCapabilities(
 export function cachedModelCapabilities(settings: AppSettings, kind: 'text' | 'image'): Record<string, unknown> {
 	const modelId = selectedModelId(settings, kind);
 	if (!modelId) return {};
-	return { ...(MODEL_CAPABILITIES.get(`${settings.active_provider}|${kind}|${modelId}`) ?? {}) };
+	return { ...(MODEL_CAPABILITIES.get(`${kind}|${modelId}`) ?? {}) };
 }

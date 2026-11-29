@@ -7,8 +7,6 @@
  * tuned without a code change. Values are passed to the provider as written;
  * the player is responsible for provider-specific names and ranges.
  */
-import { z } from 'zod';
-
 export type NarratorParameterValue = string | number | boolean | string[] | number[];
 export type NarratorParameters = Record<string, NarratorParameterValue>;
 
@@ -24,7 +22,7 @@ export const MAX_NARRATOR_PARAMETERS = 32;
 export const RESERVED_PARAMETER_NAMES = ['model', 'messages', 'stream'] as const;
 
 const PARAMETER_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
-const MAX_PARAMETER_STRING_CHARS = 2_000;
+export const MAX_PARAMETER_STRING_CHARS = 2_000;
 const MAX_PARAMETER_ARRAY_ITEMS = 128;
 
 /** Sent on every narrator request and shown as editable rows in Settings. */
@@ -84,70 +82,6 @@ export function describeParameterProblem(name: string, value: unknown): string |
 	}
 	return null;
 }
-
-/** Strict form used by the persisted file, the API and the settings route. */
-export const NarratorParametersSchema = z
-	.record(z.string(), z.unknown())
-	.superRefine((value, ctx) => {
-		const entries = Object.entries(value);
-		if (entries.length > MAX_NARRATOR_PARAMETERS) {
-			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				message: `at most ${MAX_NARRATOR_PARAMETERS} narrator parameters are supported`
-			});
-		}
-		for (const [name, item] of entries) {
-			const problem = describeParameterProblem(name, item);
-			if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
-		}
-	})
-	.transform((value) => {
-		const cleaned: NarratorParameters = {};
-		for (const [name, item] of Object.entries(value)) {
-			const normalized = normalizeParameterName(name);
-			const parsed = normalizeParameterValue(item);
-			if (normalized && parsed !== null) cleaned[normalized] = parsed;
-		}
-		return cleaned;
-	});
-
-const ParameterValueInputSchema = z.union([
-	z.number(),
-	z.boolean(),
-	z.string().max(MAX_PARAMETER_STRING_CHARS),
-	z.array(z.number()),
-	z.array(z.string().max(MAX_PARAMETER_STRING_CHARS))
-]);
-
-/**
- * Input shape for the settings request. The transform of a superRefine is not
- * applied until the value parses, so the route receives fully normalized data
- * or a validation error that names the offending parameter.
- */
-export const NarratorParametersInputSchema = z
-	.record(z.string(), ParameterValueInputSchema)
-	.superRefine((value, ctx) => {
-		const entries = Object.entries(value);
-		if (entries.length > MAX_NARRATOR_PARAMETERS) {
-			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				message: `at most ${MAX_NARRATOR_PARAMETERS} narrator parameters are supported`
-			});
-		}
-		for (const [name, item] of entries) {
-			const problem = describeParameterProblem(name, item);
-			if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
-		}
-	})
-	.transform((value) => {
-		const cleaned: NarratorParameters = {};
-		for (const [name, item] of Object.entries(value)) {
-			const normalized = normalizeParameterName(name);
-			const parsed = normalizeParameterValue(item);
-			if (normalized && parsed !== null) cleaned[normalized] = parsed;
-		}
-		return cleaned;
-	});
 
 /** Defaults first, so a saved file can override or extend them. */
 export function withDefaultNarratorParameters(

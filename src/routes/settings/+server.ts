@@ -5,8 +5,7 @@ import { SettingsUpdateRequestSchema } from '$lib/server/models';
 import { Mutex } from '$lib/server/mutex';
 import { deleteApiKey, EnvironmentCredentialError, setApiKey } from '$lib/server/keyring';
 import {
-	effectiveNarratorParameters, loadSettings, ProviderSettingsSchema, providerSettings,
-	publicSettings, saveSettings, type AppSettings
+	effectiveNarratorParameters, loadSettings, publicSettings, saveSettings, type AppSettings
 } from '$lib/server/settings';
 
 // Keychain writes may await. Serialize the entire read/merge/save operation so
@@ -21,25 +20,18 @@ export const PUT = apiHandler(async ({ request }) => {
 	const body = await parseBody(request, SettingsUpdateRequestSchema);
 	return settingsLock.runExclusive(async () => {
 		const current = loadSettings();
-		const merged = { ...providerSettings(current, 'venice'), ...(body.providers.venice ?? {}) };
-		let providers: AppSettings['providers'];
-		try {
-			providers = { venice: ProviderSettingsSchema.parse(merged) };
-		} catch (exc) {
-			throw new HttpError(422, String((exc as Error)?.message ?? exc));
-		}
 		const settings: AppSettings = {
-			active_provider: body.active_provider,
 			// An older client that does not send the dictionary keeps the saved
 			// one; an empty dictionary is a deliberate "send no fields" choice.
 			narrator_parameters: body.narrator_parameters ?? current.narrator_parameters,
 			translation_language: body.translation_language,
 			image_style: body.image_style ?? current.image_style,
-			providers
+			text_model: body.text_model ?? current.text_model,
+			image_model: body.image_model ?? current.image_model
 		};
 		if (body.clear_api_key) {
 			try {
-				await deleteApiKey(body.active_provider);
+				await deleteApiKey();
 			} catch (exc) {
 				if (exc instanceof EnvironmentCredentialError) throw new HttpError(409, exc.message);
 				throw new HttpError(503, String((exc as Error)?.message ?? exc));
@@ -47,7 +39,7 @@ export const PUT = apiHandler(async ({ request }) => {
 		}
 		if (body.api_key && body.api_key.trim()) {
 			try {
-				await setApiKey(body.active_provider, body.api_key);
+				await setApiKey(body.api_key);
 			} catch (exc) {
 				if (exc instanceof EnvironmentCredentialError) throw new HttpError(409, exc.message);
 				throw new HttpError(503, String((exc as Error)?.message ?? exc));

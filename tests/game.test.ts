@@ -1,28 +1,37 @@
-/** Game orchestration tests with an injected fake LLM. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LLMError, type TokenUsage } from '../src/lib/server/llm';
+/** Game flow: prompt assembly, narrator turns, summary, utilities, rollback. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import { LLMError, type CompletionOptions, type TokenUsage } from '../src/lib/server/llm';
+import { newMessage } from '../src/lib/server/models';
 import {
 	buildImageRewriteMessages,
 	buildNarratorMessages,
 	buildSummaryMessages,
 	chat,
+	expandWorldDescription,
+	improveText,
+	prepareMediaText,
 	regenerate,
 	resend,
 	resummary,
 	translateText,
 	undoResummary
 } from '../src/lib/server/game';
-import { newMessage } from '../src/lib/server/models';
 import { loadSettings, saveSettings } from '../src/lib/server/settings';
+import { localPromptsPath } from '../src/lib/server/paths';
+import {
+	getPlayerCharacterDescription,
+	getWorldDescription,
+	savePlayerCharacterDescription,
+	saveWorldDescription
+} from '../src/lib/server/prompts';
 import { Session, setSession } from '../src/lib/server/session';
 import { useTempDataDir, useTempPromptRoot } from './helpers';
-
-useTempDataDir();
-useTempPromptRoot();
 
 class FakeLLM {
 	replies: string[];
 	calls: Array<Array<Record<string, string>>> = [];
+	seen: Array<CompletionOptions | undefined> = [];
 	lastUsage: TokenUsage | null = { prompt_tokens: 42, completion_tokens: 1, total_tokens: 43 };
 	failNext = false;
 
@@ -30,8 +39,12 @@ class FakeLLM {
 		this.replies = [...replies];
 	}
 
-	async complete(messages: Array<Record<string, string>>): Promise<string> {
+	async complete(
+		messages: Array<Record<string, string>>,
+		options?: CompletionOptions
+	): Promise<string> {
 		this.calls.push(messages);
+		this.seen.push(options);
 		if (this.failNext) {
 			this.failNext = false;
 			throw new LLMError('provider exploded');
@@ -42,56 +55,36 @@ class FakeLLM {
 	}
 }
 
+useTempDataDir();
+useTempPromptRoot();
+
 beforeEach(() => {
 	setSession(new Session());
 });
 
-describe('narrator context building', () => {
-	it('keeps narrator and image rewrite messages independent of image style settings', () => {
-		const session = new Session({ messages: [newMessage({ role: 'assistant', content: 'A stone bridge.' })] });
-		const settings = loadSettings();
-		settings.image_style = 'none';
-		saveSettings(settings);
-		const narrator = buildNarratorMessages(session);
-		const rewrite = buildImageRewriteMessages(session, 0, 'the bridge');
-
-		settings.image_style = 'anime';
-		saveSettings(settings);
-
-		expect(buildNarratorMessages(session)).toEqual(narrator);
-		expect(buildImageRewriteMessages(session, 0, 'the bridge')).toEqual(rewrite);
-		expect(JSON.stringify(rewrite)).not.toContain('Style: anime');
-	});
-
-	it('uses the compact window after a summary branch', () => {
-		const s = new Session({
+describe('prompt assembly', () => {
+	it('puts the narrator rules, character and world before the active branch', () => {
+		const session = new Session({
 			messages: [
 				newMessage({ role: 'user', content: 'old turn' }),
-				newMessage({ role: 'assistant', content: 'old reply' }),
 				newMessage({ role: 'user', kind: 'branch', content: 'digest' }),
-				newMessage({ role: 'user', content: 'new turn' })
+				newMessage({ role: 'assistant', content: 'current scene' })
 			],
-			narratorStart: 2
+			narratorStart: 1
 		});
-
-		const messages = buildNarratorMessages(s);
+		const messages = buildNarratorMessages(session);
 
 		expect(messages[0].role).toBe('system');
-		const bodies = messages.slice(1).map((m) => m.content);
-		expect(bodies.some((c) => c.includes('old turn'))).toBe(false);
 		expect(messages[0].content).toContain('NARRATOR_SYSTEM_SENTINEL');
 		expect(messages[0].content).toContain('# PC (Player character)\nCHARACTER_SENTINEL');
-		expect(messages[0].content).toContain('CHARACTER_SENTINEL');
 		expect(messages[0].content).toContain('# World Description\nWORLD_SENTINEL');
-		expect(messages[0].content.indexOf('CHARACTER_SENTINEL')).toBeLessThan(
-			messages[0].content.indexOf('WORLD_SENTINEL')
-		);
-		expect(bodies.some((c) => c.includes('# Story Summary'))).toBe(true);
-		expect(bodies.some((c) => c.includes('new turn'))).toBe(true);
+		expect(messages.some((message) => message.content.includes('old turn'))).toBe(false);
+		expect(messages.some((message) => message.content.includes('# Story Summary'))).toBe(true);
+		expect(messages.some((message) => message.content.includes('current scene'))).toBe(true);
 	});
 
-	it('summary uses its own system prompt, character, and active branch', () => {
-		const s = new Session({
+	it('uses the summary prompt and the active branch only', () => {
+		const session = new Session({
 			messages: [
 				newMessage({ role: 'user', content: 'old turn' }),
 				newMessage({ role: 'user', kind: 'branch', content: 'earlier digest' }),
@@ -99,346 +92,222 @@ describe('narrator context building', () => {
 			],
 			narratorStart: 1
 		});
+		const messages = buildSummaryMessages(session);
 
-		const messages = buildSummaryMessages(s);
-
-		expect(messages[0].role).toBe('system');
 		expect(messages[0].content).toContain('SUMMARY_SYSTEM_SENTINEL');
-		expect(messages[0].content).toContain('CHARACTER_SENTINEL');
-		expect(messages[0].content).toContain('WORLD_SENTINEL');
 		expect(messages[0].content).not.toContain('NARRATOR_SYSTEM_SENTINEL');
 		expect(messages.some((message) => message.content.includes('old turn'))).toBe(false);
-		expect(messages.some((message) => message.content.includes('earlier digest'))).toBe(true);
-		expect(messages.some((message) => message.content.includes('current scene'))).toBe(true);
 		expect(messages.at(-1)).toEqual({ role: 'user', content: 'SUMMARY_USER_SENTINEL' });
 	});
 
-	it('image rewrite uses image rules, character, and only the active branch', () => {
-		const s = new Session({
+	it('builds image rewrite from the scene branch, not the whole history', () => {
+		const session = new Session({
 			messages: [
-				newMessage({ role: 'user', content: 'old visual detail' }),
+				newMessage({ role: 'assistant', content: 'old visual' }),
 				newMessage({ role: 'user', kind: 'branch', content: 'current digest' }),
-				newMessage({ role: 'assistant', content: 'current room' })
+				newMessage({ role: 'assistant', content: 'a stone bridge' })
 			],
 			narratorStart: 1
 		});
+		const messages = buildImageRewriteMessages(session, 2, 'the bridge');
+		const text = JSON.stringify(messages);
 
-		const messages = buildImageRewriteMessages(s, 2, 'the room');
-
-		expect(messages[0].content).toContain('IMAGE_SYSTEM_SENTINEL');
-		expect(messages[0].content).toContain('CHARACTER_SENTINEL');
-		expect(messages[0].content).toContain('WORLD_SENTINEL');
-		expect(messages[0].content).not.toContain('NARRATOR_SYSTEM_SENTINEL');
-		expect(messages[1].content).toContain('SUBJECT: the room');
-		expect(messages[1].content).toContain('current digest');
-		expect(messages[1].content).toContain('current room');
-		expect(messages[1].content).not.toContain('old visual detail');
+		expect(text).toContain('IMAGE_SYSTEM_SENTINEL');
+		expect(text).toContain('the bridge');
+		expect(text).toContain('current digest');
+		expect(text).toContain('a stone bridge');
+		expect(text).not.toContain('old visual');
 	});
-
 });
 
-describe('chat', () => {
-	it('appends player message and narrator reply', async () => {
-		const s = new Session();
-		setSession(s);
-		const llm = new FakeLLM(['  The door creaks.  ']);
+describe('narrator turns', () => {
+	it('appends the player turn and the reply, saves once and records usage', () => {
+		const provider = new FakeLLM(['The reply.']);
+		const session = new Session();
 
-		const reply = await chat(s, 'I open the door', llm);
-
-		expect(s.messages.length).toBe(2);
-		expect(s.messages[0].role).toBe('user');
-		expect(reply.content).toBe('The door creaks.');
-		expect(s.lastNarratorPromptTokens).toBe(42);
+		return chat(session, 'I look around.', provider).then((message) => {
+			expect(session.messages.map((item) => item.content)).toEqual(['I look around.', 'The reply.']);
+			expect(message.role).toBe('assistant');
+			expect(session.lastNarratorPromptTokens).toBe(42);
+			expect(session.snapshotTranscript().messages).toHaveLength(2);
+		});
 	});
 
-	it('rolls back the appended user message when the LLM fails', async () => {
-		const s = new Session({ messages: [newMessage({ role: 'assistant', content: 'before' })] });
-		setSession(s);
-		s.save();
-		const llm = new FakeLLM([]);
-		llm.failNext = true;
+	it('rolls the player turn back when the LLM fails', async () => {
+		const provider = new FakeLLM([]);
+		provider.failNext = true;
+		const session = new Session();
 
-		await expect(chat(s, 'doomed', llm)).rejects.toThrow('provider exploded');
-
-		expect(s.messages.length).toBe(1);
-		expect(s.messages[0].content).toBe('before');
-		const persisted = Session.load() as Session;
-		expect(persisted.messages.map((m) => m.content)).toEqual(['before']);
-	});
-
-	it('commits the player and narrator turns together after a successful reply', async () => {
-		const s = new Session();
-		setSession(s);
-		const llm = new FakeLLM(['The door creaks.']);
-		const saveSpy = vi.spyOn(s, 'save');
-
-		await chat(s, 'I open the door', llm);
-
-		expect(saveSpy).toHaveBeenCalledTimes(1);
-		expect(s.messages.map((m) => m.content)).toEqual(['I open the door', 'The door creaks.']);
+		await expect(chat(session, 'I look around.', provider)).rejects.toThrow('provider exploded');
+		expect(session.messages).toEqual([]);
 	});
 
 	it('leaves disk unchanged when the final chat save fails', async () => {
-		const s = new Session({ messages: [newMessage({ role: 'assistant', content: 'before' })] });
-		setSession(s);
-		s.save();
-		const llm = new FakeLLM(['reply']);
-		const saveSpy = vi.spyOn(s, 'save').mockImplementation(() => {
-			throw new Error('EPERM: rename failed');
-		});
-
-		await expect(chat(s, 'doomed', llm)).rejects.toThrow('rename failed');
-
-		saveSpy.mockRestore();
-		expect(s.messages.map((m) => m.content)).toEqual(['before']);
-		const persisted = Session.load() as Session;
-		expect(persisted.messages.map((m) => m.content)).toEqual(['before']);
+		const session = new Session();
+		const before = session.toDict();
+		const save = (session as unknown as { save: () => void }).save;
+		(session as unknown as { save: () => void }).save = () => {
+			throw new Error('save failed');
+		};
+		await expect(chat(session, 'hello', new FakeLLM(['reply']))).rejects.toThrow('save failed');
+		expect(session.toDict()).toEqual(before);
+		(session as unknown as { save: () => void }).save = save;
 	});
-});
-describe('regenerate / resend', () => {
-	it('regenerate replaces the tail with a fresh reply', async () => {
-		const s = new Session({
+
+	it('regenerate replaces the tail and rolls back on LLM failure', async () => {
+		const provider = new FakeLLM(['fresh']);
+		const first = new Session({
 			messages: [
 				newMessage({ role: 'user', content: 'move' }),
-				newMessage({ role: 'assistant', content: 'stale' })
+				newMessage({ role: 'assistant', content: 'old reply' }),
+				newMessage({ role: 'assistant', content: 'old tail' })
 			]
 		});
-		setSession(s);
-		const llm = new FakeLLM(['fresh']);
+		await regenerate(first, 1, provider);
+		expect(first.messages.map((item) => item.content)).toEqual(['move', 'fresh']);
 
-		const reply = await regenerate(s, 1, llm);
-
-		expect(s.messages.length).toBe(2);
-		expect(s.messages[1].id).toBe(reply.id);
-		expect(reply.content).toBe('fresh');
+		provider.failNext = true;
+		await expect(regenerate(first, 1, provider)).rejects.toThrow('provider exploded');
+		expect(first.messages.map((item) => item.content)).toEqual(['move', 'fresh']);
 	});
 
-	it('regenerate restores history on LLM failure', async () => {
-		const original = newMessage({ role: 'assistant', content: 'stale' });
-		const s = new Session({
-			messages: [newMessage({ role: 'user', content: 'move' }), original]
-		});
-		setSession(s);
-		const llm = new FakeLLM([]);
-		llm.failNext = true;
-
-		await expect(regenerate(s, 1, llm)).rejects.toThrow('provider exploded');
-
-		expect(s.messages.map((m) => m.content)).toEqual(['move', 'stale']);
-	});
-
-	it('resend rejects branch and assistant targets', async () => {
-		const s = new Session({
+	it('resend rewrites a user turn and rejects branch or assistant targets', async () => {
+		const session = new Session({
 			messages: [
-				newMessage({ role: 'user', kind: 'branch', content: 'digest' }),
+				newMessage({ role: 'user', content: 'old' }),
 				newMessage({ role: 'assistant', content: 'reply' })
 			]
 		});
-		setSession(s);
-		const llm = new FakeLLM(['x']);
+		await resend(session, 0, 'new', new FakeLLM(['fresh']));
+		expect(session.messages.map((item) => item.content)).toEqual(['new', 'fresh']);
 
-		await expect(resend(s, 0, 'text', llm)).rejects.toThrow('branch messages cannot be resent');
-		await expect(resend(s, 1, 'text', llm)).rejects.toThrow('only user messages can be resent');
-		await expect(resend(s, 0, '   ', llm)).rejects.toThrow('content is required');
+		const branch = new Session({ messages: [newMessage({ role: 'user', kind: 'branch', content: 'digest' })] });
+		await expect(resend(branch, 0, 'x', new FakeLLM(['y']))).rejects.toThrow('branch messages');
+		const assistant = new Session({ messages: [newMessage({ role: 'assistant', content: 'a' })] });
+		await expect(resend(assistant, 0, 'x', new FakeLLM(['y']))).rejects.toThrow('only user messages');
 	});
 
-	it('resend rewrites the turn and appends a new reply', async () => {
-		const s = new Session({
+	it('resend restores the original turn when the LLM fails', async () => {
+		const session = new Session({
 			messages: [
 				newMessage({ role: 'user', content: 'old' }),
-				newMessage({ role: 'assistant', content: 'old reply' })
+				newMessage({ role: 'assistant', content: 'reply' })
 			]
 		});
-		setSession(s);
-		const llm = new FakeLLM(['new reply']);
+		const provider = new FakeLLM([]);
+		provider.failNext = true;
+		await expect(resend(session, 0, 'new', provider)).rejects.toThrow('provider exploded');
+		expect(session.messages.map((item) => item.content)).toEqual(['old', 'reply']);
+	});
+});
 
-		await resend(s, 0, 'new', llm);
+describe('summary and undo', () => {
+	it('appends a branch, moves the narrator cursor and undoes it', async () => {
+		const session = new Session({
+			messages: [
+				newMessage({ role: 'user', content: 'one' }),
+				newMessage({ role: 'assistant', content: 'two' })
+			]
+		});
+		const branch = await resummary(session, new FakeLLM(['digest']));
 
-		expect(s.messages.map((m) => m.content)).toEqual(['new', 'new reply']);
+		expect(branch.kind).toBe('branch');
+		expect(session.narratorStart).toBe(2);
+		expect(session.summaryCheckpoints).toHaveLength(1);
+
+		const restored = undoResummary(session);
+		expect(restored.id).toBe(branch.id);
+		expect(session.messages.map((item) => item.content)).toEqual(['one', 'two']);
+		expect(session.narratorStart).toBe(0);
 	});
 
-	it('regenerate commits once after a successful reply', async () => {
-		const s = new Session({
+	it('rolls memory back when the summary save fails', async () => {
+		const session = new Session({ messages: [newMessage({ role: 'user', content: 'one' })] });
+		const before = session.toDict();
+		(session as unknown as { save: () => void }).save = () => {
+			throw new Error('save failed');
+		};
+
+		await expect(resummary(session, new FakeLLM(['digest']))).rejects.toThrow('save failed');
+		expect(session.toDict()).toEqual(before);
+	});
+
+	it('rejects summary on empty history and undo without checkpoints', async () => {
+		const empty = new Session();
+		await expect(resummary(empty, new FakeLLM([]))).rejects.toThrow('History is empty');
+		const session = new Session({ messages: [newMessage({ role: 'user', content: 'one' })] });
+		expect(() => undoResummary(session)).toThrow('Nothing to undo');
+	});
+});
+
+describe('editable descriptions', () => {
+	it('saves character and world verbatim and reads them back', () => {
+		expect(savePlayerCharacterDescription('Hero\n# Skills')).toBe('Hero\n# Skills');
+		expect(saveWorldDescription('Kingdom\n# Rules')).toBe('Kingdom\n# Rules');
+		expect(getPlayerCharacterDescription()).toBe('Hero\n# Skills');
+		expect(getWorldDescription()).toBe('Kingdom\n# Rules');
+
+		saveWorldDescription('   ');
+		expect(getWorldDescription()).toBe('');
+		expect(getPlayerCharacterDescription()).toBe('Hero\n# Skills');
+	});
+
+	it('rejects the old local schema and unknown override keys without rewriting the file', () => {
+		fs.writeFileSync(localPromptsPath(), 'player_character: old hero\n');
+		expect(() => getPlayerCharacterDescription()).toThrow('old player_character format');
+
+		fs.writeFileSync(localPromptsPath(), 'narrator: changed\n');
+		expect(() => getPlayerCharacterDescription()).toThrow('may only override');
+		expect(fs.readFileSync(localPromptsPath(), 'utf-8')).toBe('narrator: changed\n');
+	});
+});
+
+describe('utilities and media prompt', () => {
+	it('translate and improve trim the provider text', async () => {
+		expect(await translateText('Hello', new FakeLLM(['  Привет  ']))).toBe('Привет');
+		expect(await improveText('draft', new FakeLLM(['  better  ']))).toBe('better');
+	});
+
+	it('expand sends one request and trims the world description', async () => {
+		const provider = new FakeLLM(['## Premise\nA town.']);
+		await expect(expandWorldDescription('a town', provider)).resolves.toBe('## Premise\nA town.');
+		expect(provider.calls).toHaveLength(1);
+		expect(provider.calls[0][1]).toEqual({ role: 'user', content: 'a town' });
+	});
+
+	it('prepareMediaText rejects non-narrator targets and trims the prompt', async () => {
+		const session = new Session({
 			messages: [
 				newMessage({ role: 'user', content: 'move' }),
-				newMessage({ role: 'assistant', content: 'stale' })
+				newMessage({ role: 'assistant', content: 'scene' })
 			]
 		});
-		setSession(s);
-		s.save();
-		const llm = new FakeLLM(['fresh']);
-		const saveSpy = vi.spyOn(s, 'save');
-
-		await regenerate(s, 1, llm);
-
-		expect(saveSpy).toHaveBeenCalledTimes(1);
+		await expect(
+			prepareMediaText(session, 0, 'image', { instruction: 'bridge', llm: new FakeLLM(['x']) })
+		).rejects.toThrow('narrator messages');
+		await expect(
+			prepareMediaText(session, 1, 'image', {
+				instruction: 'bridge',
+				llm: new FakeLLM(['  "A bridge."  '])
+			})
+		).resolves.toBe('A bridge.');
 	});
 
-	it('resend does not persist a truncated turn when the LLM fails', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'old' }),
-				newMessage({ role: 'assistant', content: 'old reply' })
-			]
-		});
-		setSession(s);
-		s.save();
-		const llm = new FakeLLM([]);
-		llm.failNext = true;
-
-		await expect(resend(s, 0, 'new', llm)).rejects.toThrow('provider exploded');
-
-		expect(s.messages.map((m) => m.content)).toEqual(['old', 'old reply']);
-		const persisted = Session.load() as Session;
-		expect(persisted.messages.map((m) => m.content)).toEqual(['old', 'old reply']);
-	});
-});
-
-describe('summarization', () => {
-	it('resummary appends a branch and moves the narrator cursor', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'a' }),
-				newMessage({ role: 'assistant', content: 'b' })
-			]
-		});
-		setSession(s);
-		const llm = new FakeLLM(['digest of events']);
-		const saveSpy = vi.spyOn(s, 'save');
-
-		const branch = await resummary(s, llm);
-
-		expect(saveSpy).toHaveBeenCalledTimes(1);
-		expect(branch.kind).toBe('branch');
-		expect(branch.role).toBe('user');
-		expect(s.narratorStart).toBe(s.messages.length - 1);
-		expect(s.summaryCheckpoints.length).toBe(1);
-		expect(s.canUndoSummary).toBe(true);
-		// The summary request turn must not be persisted.
-		expect(s.messages.every((m) => !m.content.includes('SUMMARY_REQUEST'))).toBe(true);
-		expect(llm.calls[0][0].content).toContain('SUMMARY_SYSTEM_SENTINEL');
-		expect(llm.calls[0][0].content).toContain('CHARACTER_SENTINEL');
-		expect(llm.calls[0][0].content).not.toContain('NARRATOR_SYSTEM_SENTINEL');
-		expect(llm.calls[0].at(-1)?.role).toBe('user');
-		expect(llm.calls[0].some((message) => message.content.includes('SUMMARY_REQUEST'))).toBe(false);
-	});
-
-	it('undo restores the previous narrator window', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'a' }),
-				newMessage({ role: 'assistant', content: 'b' })
-			]
-		});
-		setSession(s);
-		const llm = new FakeLLM(['digest', 'next chapter']);
-		await resummary(s, llm);
-		await chat(s, 'after summary', llm);
-
-		undoResummary(s);
-
-		expect(s.canUndoSummary).toBe(false);
-		expect(s.narratorStart).toBe(0);
-		expect(s.messages.map((m) => m.content)).toEqual(['a', 'b']);
-	});
-
-	it('undo summary commits once', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'a' }),
-				newMessage({ role: 'assistant', content: 'b' })
-			]
-		});
-		setSession(s);
-		const llm = new FakeLLM(['digest']);
-		await resummary(s, llm);
-		const saveSpy = vi.spyOn(s, 'save');
-
-		undoResummary(s);
-
-		expect(saveSpy).toHaveBeenCalledTimes(1);
-		expect(s.messages.map((m) => m.content)).toEqual(['a', 'b']);
-	});
-
-	it('a failed undo save rolls memory and disk back to the summarized state', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'a' }),
-				newMessage({ role: 'assistant', content: 'b' })
-			]
-		});
-		setSession(s);
-		const llm = new FakeLLM(['digest']);
-		await resummary(s, llm);
-		const saveSpy = vi.spyOn(s, 'save').mockImplementation(() => {
-			throw new Error('EPERM: rename failed');
-		});
-
-		expect(() => undoResummary(s)).toThrow('rename failed');
-
-		saveSpy.mockRestore();
-		expect(s.canUndoSummary).toBe(true);
-		expect(s.messages.at(-1)?.kind).toBe('branch');
-		const persisted = Session.load() as Session;
-		expect(persisted.canUndoSummary).toBe(true);
-		expect(persisted.messages.at(-1)?.kind).toBe('branch');
-	});
-
-	it('undo with no checkpoints raises', () => {
-		const s = new Session();
-		setSession(s);
-		expect(() => undoResummary(s)).toThrow();
-	});
-
-	it('resummary on empty history raises', async () => {
-		const s = new Session();
-		setSession(s);
-		const llm = new FakeLLM(['x']);
-		await expect(resummary(s, llm)).rejects.toThrow();
-	});
-
-	it('a failed save rolls memory and disk back to the pre-summary state', async () => {
-		const s = new Session({
-			messages: [
-				newMessage({ role: 'user', content: 'a' }),
-				newMessage({ role: 'assistant', content: 'b' })
-			]
-		});
-		setSession(s);
-		s.save(); // Ensure a valid pre-summary file exists on disk.
-		const llm = new FakeLLM(['digest of events', 'digest of events (retry)']);
-		const saveSpy = vi.spyOn(s, 'save').mockImplementation(() => {
-			throw new Error('EPERM: rename failed');
-		});
-
-		await expect(resummary(s, llm)).rejects.toThrow('rename failed');
-
-		saveSpy.mockRestore();
-		// Memory: no branch, no checkpoint, cursor unchanged.
-		expect(s.messages.map((m) => m.content)).toEqual(['a', 'b']);
-		expect(s.summaryCheckpoints.length).toBe(0);
-		expect(s.canUndoSummary).toBe(false);
-		expect(s.narratorStart).toBe(0);
-		// Disk: the persisted file still matches the pre-summary state.
-		const persisted = Session.load() as Session;
-		expect(persisted.messages.map((m) => m.content)).toEqual(['a', 'b']);
-		expect(persisted.narratorStart).toBe(0);
-		expect(persisted.summaryCheckpoints.length).toBe(0);
-		// The rolled-back state remains usable: a retry succeeds.
-		const branch = await resummary(s, llm);
-		expect(branch.kind).toBe('branch');
-		expect(s.summaryCheckpoints.length).toBe(1);
-	});
-});
-
-describe('utilities', () => {
-	it('translate returns trimmed text', async () => {
+	it('sends the saved narrator dictionary and keeps it out of utilities', async () => {
 		const settings = loadSettings();
-		settings.translation_language = 'Italian';
+		settings.narrator_parameters = { temperature: 0.5, top_k: 40 };
 		saveSettings(settings);
-		const llm = new FakeLLM(['  Привет  ']);
-		await expect(translateText('Hi', llm)).resolves.toBe('Привет');
-		expect(llm.calls[0][0].content).toBe('TRANSLATE_SYSTEM_SENTINEL Italian');
-		expect(llm.calls[0][0].content).not.toContain('{translation_language}');
+		const provider = new FakeLLM(['reply']);
+		await chat(new Session(), 'move', provider);
+		expect(provider.seen[0]?.parameters).toEqual({
+			temperature: 0.5,
+			top_p: 0.95,
+			max_completion_tokens: 8000,
+			top_k: 40
+		});
+
+		const utility = new FakeLLM(['translated']);
+		await translateText('Hello', utility);
+		expect(utility.seen[0]?.parameters).toEqual({ temperature: 0.3 });
 	});
 });

@@ -25,8 +25,7 @@ vi.mock('$lib/server/llmFactory', () => ({
 			llm.parameters = options?.parameters ?? null;
 			if (llm.failure) throw llm.failure;
 			return llm.reply;
-		},
-		aclose: async () => {}
+		}
 	})
 }));
 

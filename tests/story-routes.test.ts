@@ -21,8 +21,7 @@ vi.mock('$lib/server/llmFactory', () => ({
 		complete: async () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			return 'fresh reply';
-		},
-		aclose: async () => {}
+		}
 	})
 }));
 
@@ -122,6 +121,20 @@ describe('character route validation', () => {
 		expect(fs.readFileSync(path.join(promptRoot.dir(), 'prompts.local.yaml'), 'utf8')).toContain(
 			'player_character_description'
 		);
+	});
+
+	it('rejects a stale editor revision after another game is loaded', async () => {
+		const { GET, PUT } = await import('../src/routes/character/+server');
+		const revision = (await jsonResponse(await GET({} as never))).game_revision as string;
+		setSession(new Session());
+
+		const response = await PUT({ request: new Request('http://localhost/character', {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ content: 'Stale edit', game_revision: revision })
+		}) } as never);
+
+		expect(response.status).toBe(409);
 	});
 });
 

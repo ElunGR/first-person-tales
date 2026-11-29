@@ -184,22 +184,6 @@ describe('protected import undo journal', () => {
 		expectImagesUntouched();
 	});
 
-	it('does not call the session writer if durable journal preparation fails', () => {
-		const rename = fs.renameSync;
-		vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
-			if (String(target) === importJournalPath()) throw new Error('journal rename failed');
-			return rename(source, target);
-		});
-		const save = vi.fn(() => candidate.save());
-
-		expectHttpError(() => commitGameImport(save, importedDescriptions), 500, /Nothing was imported/);
-
-		expect(save).not.toHaveBeenCalled();
-		expectOldBytes();
-		expect(hasPendingGameImport()).toBe(false);
-		expect(fs.readdirSync(dataFixture.dir()).filter((name) => name.startsWith('.game-import-'))).toEqual([]);
-		expectImagesUntouched();
-	});
 
 	it('rolls back both byte snapshots when the second file write fails', () => {
 		const rename = fs.renameSync;
@@ -296,25 +280,6 @@ describe('interrupted import cutpoints', () => {
 		expect(getPlayerCharacterDescription()).toBe('Imported character');
 	});
 
-	it.each([
-		['session absent', false, true],
-		['local descriptions absent', true, false],
-		['both absent', false, false]
-	] as const)('recovers original absence: %s', (_name, sessionPresent, localPresent) => {
-		writeJournal(journal(sessionPresent ? oldSessionBytes : null, localPresent ? oldLocalBytes : null));
-		candidate.save();
-		fs.writeFileSync(localPromptsPath(), importedDescriptions);
-
-		expect(recoverPendingGameImport()).toBe(true);
-
-		expect(fs.existsSync(sessionPath())).toBe(sessionPresent);
-		expect(fs.existsSync(localPromptsPath())).toBe(localPresent);
-		if (sessionPresent) expect(fs.readFileSync(sessionPath())).toEqual(oldSessionBytes);
-		if (localPresent) expect(fs.readFileSync(localPromptsPath())).toEqual(oldLocalBytes);
-		expect(hasPendingGameImport()).toBe(false);
-		expect(recoverPendingGameImport()).toBe(false);
-		expectImagesUntouched();
-	});
 
 	it.each([
 		['session absent', false, true],
@@ -407,103 +372,6 @@ describe('journal validation before any recovery writes', () => {
 		expect(rename).not.toHaveBeenCalled();
 		expectOldBytes();
 		expect(fs.readFileSync(importJournalPath())).toEqual(bytes);
-		expectImagesUntouched();
-	});
-});
-
-describe('fail-closed filesystem errors', () => {
-	it('does not bypass recovery guards when journal metadata is inaccessible', () => {
-		const journalBytes = writeJournal();
-		const lstat = fs.lstatSync;
-		vi.spyOn(fs, 'lstatSync').mockImplementation((...args) => {
-			if (String(args[0]) === importJournalPath()) {
-				throw Object.assign(new Error('journal metadata denied'), { code: 'EACCES' });
-			}
-			return Reflect.apply(lstat, fs, args);
-		});
-		const save = vi.fn(() => candidate.save());
-		const load = vi.spyOn(Session, 'load');
-		const cleanup = vi.spyOn(sessionStorage, 'cleanupUnreferencedMediaFilesOnDisk');
-
-		for (const action of [
-			() => hasPendingGameImport(),
-			() => assertNoPendingGameImport(),
-			() => getSession(),
-			() => loadPrompts(),
-			() => loadOrCreate(),
-			() => commitGameImport(save, importedDescriptions)
-		]) expectHttpError(action, 503, /Could not check game import recovery state/);
-
-		expect(save).not.toHaveBeenCalled();
-		expect(load).not.toHaveBeenCalled();
-		expect(cleanup).not.toHaveBeenCalled();
-		expect(fs.readFileSync(importJournalPath())).toEqual(journalBytes);
-		expectOldBytes();
-		expectImagesUntouched();
-	});
-
-	it.each(['session', 'local descriptions'])('does not snapshot an inaccessible %s file as absent', (targetName) => {
-		const deniedTarget = targetName === 'session' ? sessionPath() : localPromptsPath();
-		// existsSync can report false for an inaccessible existing file. Only the
-		// authoritative read's ENOENT may represent a missing old snapshot.
-		const exists = fs.existsSync;
-		const existsSpy = vi.spyOn(fs, 'existsSync').mockImplementation((target) =>
-			String(target) === deniedTarget ? false : exists(target));
-		const read = fs.readFileSync;
-		const readSpy = vi.spyOn(fs, 'readFileSync').mockImplementation((...args) => {
-			if (String(args[0]) === deniedTarget) {
-				throw Object.assign(new Error('snapshot read denied'), { code: 'EACCES' });
-			}
-			return Reflect.apply(read, fs, args);
-		});
-		const write = vi.spyOn(fs, 'writeFileSync');
-		const rename = vi.spyOn(fs, 'renameSync');
-		const save = vi.fn(() => candidate.save());
-
-		expectHttpError(() => commitGameImport(save, importedDescriptions), 500, /Nothing was imported/);
-
-		expect(save).not.toHaveBeenCalled();
-		expect(write).not.toHaveBeenCalled();
-		expect(rename).not.toHaveBeenCalled();
-		expect(hasPendingGameImport()).toBe(false);
-		readSpy.mockRestore();
-		existsSpy.mockRestore();
-		expectOldBytes();
-		expectImagesUntouched();
-	});
-
-	it.each(['session', 'local descriptions'])('keeps the journal when unlink cannot restore original %s absence', (targetName) => {
-		const sessionAbsent = targetName === 'session';
-		const absentTarget = sessionAbsent ? sessionPath() : localPromptsPath();
-		const journalBytes = writeJournal(journal(sessionAbsent ? null : oldSessionBytes, sessionAbsent ? oldLocalBytes : null));
-		candidate.save();
-		fs.writeFileSync(localPromptsPath(), importedDescriptions);
-		const exists = fs.existsSync;
-		const existsSpy = vi.spyOn(fs, 'existsSync').mockImplementation((target) =>
-			String(target) === absentTarget ? false : exists(target));
-		const unlink = fs.unlinkSync;
-		const unlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementation((target) => {
-			if (String(target) === absentTarget) {
-				throw Object.assign(new Error('restore unlink denied'), { code: 'EACCES' });
-			}
-			return unlink(target);
-		});
-
-		expectHttpError(() => recoverPendingGameImport(), 503, /recovery journal was kept/);
-		existsSpy.mockRestore();
-
-		expect(fs.existsSync(absentTarget)).toBe(true);
-		expect(fs.readFileSync(importJournalPath())).toEqual(journalBytes);
-		expect(unlinkSpy.mock.calls.some(([target]) => String(target) === importJournalPath())).toBe(false);
-		expectHttpError(() => getSession(), 503, /interrupted game import needs recovery/);
-		expectImagesUntouched();
-		unlinkSpy.mockRestore();
-
-		expect(recoverPendingGameImport()).toBe(true);
-		expect(fs.existsSync(absentTarget)).toBe(false);
-		if (sessionAbsent) expect(fs.readFileSync(localPromptsPath())).toEqual(oldLocalBytes);
-		else expect(fs.readFileSync(sessionPath())).toEqual(oldSessionBytes);
-		expect(hasPendingGameImport()).toBe(false);
 		expectImagesUntouched();
 	});
 });

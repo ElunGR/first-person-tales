@@ -11,7 +11,7 @@ import { MediaGenerateRequestSchema } from '$lib/server/models';
 import { imagesDir } from '$lib/server/paths';
 import { ProviderError } from '$lib/server/providerApi';
 import { registerOperation, unregisterOperation } from '$lib/server/operations';
-import { getSession, KeyError } from '$lib/server/session';
+import { getSession } from '$lib/server/session';
 import { loadSettings } from '$lib/server/settings';
 import { imagePromptWithStyle } from '$lib/imageStyles';
 
@@ -53,35 +53,27 @@ export const POST = apiHandler(async ({ params, request }) => {
 	let attached = false;
 	try {
 		const state = await sessionLock.runExclusive(() => {
-			try {
-				const session = getSession();
-				if (session !== targetSession!) throw new HttpError(409, 'game changed during generation');
-				session.addMedia({
-					messageId: messageId!,
-					kind: 'image',
-					file: name,
-					sourceText: imagePrompt
-				});
-				attached = true;
-			} catch (exc) {
-				if (exc instanceof KeyError) {
-					throw new HttpError(409, 'message changed during generation');
-				}
-				throw exc;
-			} finally {
-				if (!attached) {
-					const orphan = path.join(imagesDir(), path.basename(name));
-					try {
-						fs.unlinkSync(orphan);
-					} catch {
-						// Already gone.
-					}
-				}
-			}
+			const session = getSession();
+			if (session !== targetSession!) throw new HttpError(409, 'game changed during generation');
+			session.addMedia({
+				messageId: messageId!,
+				kind: 'image',
+				file: name,
+				sourceText: imagePrompt
+			});
+			attached = true;
 			return stateResponse();
 		});
 		return json(state);
 	} finally {
+		if (!attached) {
+			const orphan = path.join(imagesDir(), path.basename(name));
+			try {
+				fs.unlinkSync(orphan);
+			} catch {
+				// Already gone.
+			}
+		}
 		unmarkMediaFilePending(name);
 	}
 });

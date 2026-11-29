@@ -3,6 +3,7 @@
  * Port of backend/llm.py.
  */
 import { APPLICATION_USER_AGENT, DEFAULT_API_SERVER } from './config';
+import { RESERVED_PARAMETER_NAMES } from '$lib/narratorParameters';
 
 export class LLMError extends Error {
 	constructor(message: string) {
@@ -85,7 +86,7 @@ export interface CompletionOptions {
 }
 
 /** Provider fields the app owns; a player parameter must never override them. */
-const RESERVED_PAYLOAD_KEYS = new Set(['model', 'messages', 'stream']);
+const RESERVED_PAYLOAD_KEYS = new Set<string>(RESERVED_PARAMETER_NAMES);
 
 function narratorPayloadParameters(options: CompletionOptions): Record<string, unknown> {
 	const parameters: Record<string, unknown> = {};
@@ -223,11 +224,6 @@ export class LLMClient {
 			throw new LLMError('completion returned no assistant content');
 		}
 		return String(content);
-	}
-
-	/** Kept for API symmetry with the Python client; fetch needs no close. */
-	async aclose(): Promise<void> {
-		// No shared resources to release.
 	}
 
 }

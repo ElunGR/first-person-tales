@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ModalFrame from './ModalFrame.svelte';
 	import { DEFAULT_IMAGE_STYLE, type ImageStyle } from '$lib/imageStyles';
+	import { MAX_IMAGE_PROMPT_CHARS, MAX_MEDIA_INSTRUCTION_CHARS } from '$lib/limits';
 	let {
 		open,
 		busy,
@@ -37,10 +38,10 @@
 <ModalFrame {open} id="mediaModal" label="Scene media" title="Image" cardClass="media-card" {onClose}>
 	{#snippet children()}
 		<label><span>What should be drawn from the scene?</span>
-			<input data-modal-autofocus type="text" maxlength="1000" placeholder="For example: a glowing stone" bind:value={instruction} />
+			<input data-modal-autofocus type="text" maxlength={MAX_MEDIA_INSTRUCTION_CHARS} placeholder="For example: a glowing stone" bind:value={instruction} />
 		</label>
 		<label><span>Image prompt</span>
-			<textarea rows="10" maxlength="10000" bind:value={preparedText}></textarea>
+			<textarea rows="10" maxlength={MAX_IMAGE_PROMPT_CHARS} bind:value={preparedText}></textarea>
 			<span class="capability-note">{imageStyle === 'none'
 					? 'No style is added. Choose an image style in Settings → Media.'
 					: `Style: ${imageStyle} will be appended when generating. Change it in Settings → Media.`}</span>

@@ -1,16 +1,15 @@
 /**
- * Persistent provider/model settings with secrets kept outside settings.json.
- * Port of backend/settings_store.py (the settings-file half).
+ * Persistent Venice settings with secrets kept outside settings.json.
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import * as config from './config';
-import { getApiKeyStatus, type KeySource, type ProviderName } from './keyring';
+import { getApiKeyStatus, type KeySource } from './keyring';
 import { dataDir } from './paths';
 import { utcStamp } from './time';
-import { writeAllBytes } from './mediaIo';
+import { writeFileAtomic } from './fsAtomic';
+import { isPlainObject } from './guards';
 import { DEFAULT_IMAGE_STYLE, IMAGE_STYLES, isImageStyle } from '$lib/imageStyles';
 import {
 	DEFAULT_TRANSLATION_LANGUAGE,
@@ -19,31 +18,21 @@ import {
 } from '$lib/translationLanguages';
 import {
 	DEFAULT_NARRATOR_PARAMETERS,
-	NarratorParametersSchema,
 	sanitizeNarratorParameters,
 	withDefaultNarratorParameters,
 	type NarratorParameters
 } from '../narratorParameters';
-
-export const PROVIDER_URLS: Record<ProviderName, string> = {
-	venice: 'https://api.venice.ai/api/v1'
-};
+import { NarratorParametersSchema } from './narratorParametersSchema';
 
 const INVALID_SETTINGS_KEEP = 5;
 const INVALID_SETTINGS_RE = /^settings\.invalid-.*\.json$/;
 
-export const ProviderSettingsSchema = z.strictObject({
-	text_model: z.string().default(config.DEFAULT_NARRATOR_MODEL),
-	image_model: z.string().default(config.DEFAULT_IMAGE_MODEL)
-});
-export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>;
-
 export const AppSettingsSchema = z.strictObject({
-	active_provider: z.literal('venice').default('venice'),
 	narrator_parameters: NarratorParametersSchema.default({}),
 	translation_language: z.enum(TRANSLATION_LANGUAGES).default(DEFAULT_TRANSLATION_LANGUAGE),
 	image_style: z.enum(IMAGE_STYLES).default(DEFAULT_IMAGE_STYLE),
-	providers: z.record(z.literal('venice'), ProviderSettingsSchema).default({})
+	text_model: z.string().default(config.DEFAULT_NARRATOR_MODEL),
+	image_model: z.string().default(config.DEFAULT_IMAGE_MODEL)
 });
 export type AppSettings = z.infer<typeof AppSettingsSchema>;
 
@@ -57,25 +46,20 @@ interface SettingsCacheEntry {
 }
 
 /**
- * Parsed settings cached by file mtime/size (same invalidation strategy as
- * prompts.ts). Saves a synchronous read + JSON + zod parse on every LLM
- * request. Fallback defaults are never cached: the file may appear later.
+ * Parsed settings cached by file mtime/size.
+ * Fallback defaults are never cached: the file may appear later.
  */
 let settingsCache: SettingsCacheEntry | null = null;
 
 /** Clone the small settings object so callers may mutate their copy freely. */
 function cloneSettings(value: AppSettings): AppSettings {
-	const providers: AppSettings['providers'] = {};
-	for (const [name, provider] of Object.entries(value.providers)) {
-		providers[name as ProviderName] = { ...provider };
-	}
 	const narrator_parameters: NarratorParameters = {};
 	for (const [name, item] of Object.entries(value.narrator_parameters ?? {})) {
 		narrator_parameters[name] = Array.isArray(item)
 			? (item.every((entry) => typeof entry === 'number') ? [...(item as number[])] : [...(item as string[])])
 			: item;
 	}
-	return { ...value, providers, narrator_parameters };
+	return { ...value, narrator_parameters };
 }
 
 export function settingsPath(): string {
@@ -137,49 +121,31 @@ function quarantineInvalidSettings(filePath: string, reason: string): void {
 	cleanupInvalidSettingsBackups();
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Map the pre-1.3.0 fixed narrator fields onto dictionary names. */
-const LEGACY_NARRATOR_PARAMETER_FIELDS: Record<string, string> = {
-	narrator_temperature: 'temperature',
-	narrator_frequency_penalty: 'frequency_penalty',
-	narrator_presence_penalty: 'presence_penalty',
-	narrator_max_tokens: 'max_completion_tokens',
-	narrator_top_p: 'top_p'
-};
-
-/**
- * The narrator dictionary of a settings file: the saved fields, plus any fixed
- * 1.2.x field converted to its dictionary name, plus the shipped defaults.
- *
- * The defaults live in the file once it is written, so this is the single
- * definition of what a save means: a plain object in, the effective dictionary
- * out. The settings route answers with the same shape the next request uses.
- */
+/** The narrator dictionary of a settings file: saved fields plus the defaults. */
 export function effectiveNarratorParameters(
 	raw: Record<string, unknown> | null | undefined
 ): NarratorParameters {
 	const source = raw ?? {};
-	const named = sanitizeNarratorParameters(source['narrator_parameters']);
-	const parameters: NarratorParameters = { ...(named ?? {}) };
-	for (const [field, name] of Object.entries(LEGACY_NARRATOR_PARAMETER_FIELDS)) {
-		const legacy = source[field];
-		if (typeof legacy !== 'number' || !Number.isFinite(legacy)) continue;
-		if (name in parameters) continue;
-		parameters[name] = name === 'max_completion_tokens' ? Math.trunc(legacy) : legacy;
-	}
+	const parameters: NarratorParameters = { ...(sanitizeNarratorParameters(source['narrator_parameters']) ?? {}) };
 	return withDefaultNarratorParameters(parameters);
 }
 
-/** Keep Venice fields even if the file still has leftover provider keys. */
-function veniceFromRaw(data: unknown): AppSettings {
+/**
+ * Read both the current flat file and the older `providers.venice` layout.
+ * Writing always produces the flat layout.
+ */
+function settingsFromRaw(data: unknown): AppSettings {
 	const raw = isPlainObject(data) ? data : {};
+	const providers = isPlainObject(raw['providers']) ? raw['providers'] : {};
+	const venice = isPlainObject(providers['venice']) ? providers['venice'] : {};
 	const clean: Record<string, unknown> = {
-		active_provider: 'venice',
 		narrator_parameters: effectiveNarratorParameters(raw)
 	};
+
+	const textModel = raw['text_model'] ?? venice['text_model'];
+	if (typeof textModel === 'string') clean['text_model'] = textModel;
+	const imageModel = raw['image_model'] ?? venice['image_model'];
+	if (typeof imageModel === 'string') clean['image_model'] = imageModel;
 
 	const translationLanguage = raw['translation_language'];
 	if (isTranslationLanguage(translationLanguage)) {
@@ -189,16 +155,6 @@ function veniceFromRaw(data: unknown): AppSettings {
 	const imageStyle = raw['image_style'];
 	if (isImageStyle(imageStyle)) clean['image_style'] = imageStyle;
 
-	const providersRaw = raw['providers'];
-	if (isPlainObject(providersRaw)) {
-		const veniceRaw = providersRaw['venice'];
-		const venice: Record<string, unknown> = {};
-		if (isPlainObject(veniceRaw)) {
-			if (typeof veniceRaw['text_model'] === 'string') venice['text_model'] = veniceRaw['text_model'];
-			if (typeof veniceRaw['image_model'] === 'string') venice['image_model'] = veniceRaw['image_model'];
-		}
-		clean['providers'] = { venice };
-	}
 	return AppSettingsSchema.parse(clean);
 }
 
@@ -231,7 +187,7 @@ export function loadSettings(): AppSettings {
 		return defaultSettings();
 	}
 	try {
-		const parsed = veniceFromRaw(data);
+		const parsed = settingsFromRaw(data);
 		if (stats !== null && stats.isFile()) {
 			settingsCache = { path: filePath, mtimeMs: stats.mtimeMs, size: stats.size, value: parsed };
 		}
@@ -244,29 +200,11 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): void {
 	const filePath = settingsPath();
-	const payload = JSON.stringify(settings, null, 2);
-	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	const tmpName = path.join(
-		path.dirname(filePath),
-		`.${path.basename(filePath)}.${crypto.randomBytes(8).toString('hex')}.tmp`
-	);
-	try {
-		const fd = fs.openSync(tmpName, 'w');
-		try {
-			writeAllBytes(fd, Buffer.from(payload, 'utf-8'));
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		fs.renameSync(tmpName, filePath);
-	} catch (err) {
-		try {
-			fs.unlinkSync(tmpName);
-		} catch {
-			// Already renamed or never created.
-		}
-		throw err;
-	}
+	const normalized: AppSettings = {
+		...settings,
+		narrator_parameters: effectiveNarratorParameters(settings)
+	};
+	writeFileAtomic(filePath, JSON.stringify(normalized, null, 2));
 	if (settingsCorruptPath === filePath) {
 		settingsCorruptPath = null;
 	}
@@ -276,51 +214,31 @@ export function saveSettings(settings: AppSettings): void {
 			path: filePath,
 			mtimeMs: stats.mtimeMs,
 			size: stats.size,
-			value: cloneSettings(settings)
+			value: cloneSettings(normalized)
 		};
 	} catch {
 		settingsCache = null;
 	}
 }
 
-/** Provider-specific model selection with lazy defaults (settings.provider()). */
-export function providerSettings(settings: AppSettings, name?: ProviderName): ProviderSettings {
-	const key = name ?? settings.active_provider;
-	if (!settings.providers[key]) {
-		settings.providers[key] = ProviderSettingsSchema.parse({});
-	}
-	return settings.providers[key];
-}
-
-export function providerUrl(provider: ProviderName): string {
-	return PROVIDER_URLS[provider];
-}
-
 export async function publicSettings(settings?: AppSettings): Promise<Record<string, unknown>> {
 	const current = settings ?? loadSettings();
-	const sources: Partial<Record<ProviderName, KeySource>> = {};
-	const keyConfigured: Partial<Record<ProviderName, boolean>> = {};
-	for (const name of Object.keys(PROVIDER_URLS) as ProviderName[]) {
-		const credentialSource = await getApiKeyStatus(name);
-		sources[name] =
-			credentialSource === 'environment'
-				? 'environment'
-				: settingsIsCorrupt()
-					? 'settings_corrupt'
-					: credentialSource;
-		keyConfigured[name] = credentialSource === 'environment' || credentialSource === 'keychain';
-	}
+	const credentialSource = await getApiKeyStatus();
+	const keySource: KeySource =
+		credentialSource === 'environment'
+			? 'environment'
+			: settingsIsCorrupt()
+				? 'settings_corrupt'
+				: credentialSource;
 	return {
 		...current,
-		key_configured: keyConfigured,
-		key_source: sources
+		key_configured: credentialSource === 'environment' || credentialSource === 'keychain',
+		key_source: keySource
 	};
 }
 
 export function defaultSettings(): AppSettings {
 	return AppSettingsSchema.parse({
-		active_provider: 'venice',
-		narrator_parameters: { ...DEFAULT_NARRATOR_PARAMETERS },
-		providers: { venice: {} }
+		narrator_parameters: { ...DEFAULT_NARRATOR_PARAMETERS }
 	});
 }

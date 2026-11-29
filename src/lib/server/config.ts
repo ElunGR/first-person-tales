@@ -14,7 +14,8 @@ export function rootDir(): string {
 export const APPLICATION_USER_AGENT: string = `${packageInfo.name}/${packageInfo.version}`;
 
 // Defaults used by persistent narrator settings and low-level compatibility.
-export const DEFAULT_API_SERVER: string = 'https://api.venice.ai/api/v1';
+export const VENICE_API_BASE: string = 'https://api.venice.ai/api/v1';
+export const DEFAULT_API_SERVER: string = VENICE_API_BASE;
 export const DEFAULT_NARRATOR_MODEL: string = 'glm-5-3-flash-uncensored';
 export const DEFAULT_IMAGE_MODEL: string = 'krea-2-turbo';
 

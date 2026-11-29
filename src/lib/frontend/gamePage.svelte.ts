@@ -14,12 +14,11 @@ const TOKEN_NUMBER = new Intl.NumberFormat('en-US');
  * only sent when the player types a new one.
  */
 function draftFromSettings(settings: SettingsPayload): SettingsFormValues {
-	const provider = settings.providers?.['venice'];
 	return {
 		narrator_parameters: { ...settings.narrator_parameters },
 		translation_language: settings.translation_language,
-		text_model: provider?.text_model || '',
-		image_model: provider?.image_model || '',
+		text_model: settings.text_model || '',
+		image_model: settings.image_model || '',
 		image_style: settings.image_style,
 		api_key: ''
 	};
@@ -219,6 +218,30 @@ export class GamePageController {
 		this.setBusy(false);
 	}
 
+	/**
+	 * Run one cancellable action with the shared busy/abort/toast/reconcile
+	 * lifecycle. Returns null when the action was skipped or failed.
+	 */
+	private async runAbortable<T>(
+		labels: { busy: string; stopped: string; failed: string },
+		work: (signal: AbortSignal) => Promise<T>,
+		options: { reconcile?: boolean; onFinally?: () => void } = {}
+	): Promise<T | null> {
+		if (this.busy) return null;
+		const controller = this.beginAbortable(labels.busy);
+		try {
+			return await work(controller.signal);
+		} catch (err) {
+			if (isAbortError(err)) toast(labels.stopped, 'err');
+			else toast(`${labels.failed}: ${(err as Error).message}`, 'err');
+			if (options.reconcile) await this.reconcileState();
+			return null;
+		} finally {
+			this.endAbortable(controller);
+			options.onFinally?.();
+		}
+	}
+
 	stopGeneration(): void {
 		const controller = this.abortController;
 		const operationId = this.operationId;
@@ -246,42 +269,35 @@ export class GamePageController {
 
 	async sendCurrent(): Promise<void> {
 		const raw = this.inputDraft.trim();
-		if (!raw || this.busy) return;
-		const controller = this.beginAbortable('Narrator is thinking…');
-		try {
-			const result = await api<StoryResultPayload>('/chat', {
-				method: 'POST',
-				body: { content: raw },
-				signal: controller.signal,
-				operationId: this.operationId
-			});
-			this.inputDraft = '';
-			await this.applyEmbeddedState(result);
-		} catch (err) {
-			await this.reconcileState();
-			if (isAbortError(err)) toast('Generation stopped', 'err');
-			else toast(`Chat failed: ${(err as Error).message}`, 'err');
-		} finally {
-			this.endAbortable(controller);
-		}
+		if (!raw) return;
+		await this.runAbortable(
+			{ busy: 'Narrator is thinking…', stopped: 'Generation stopped', failed: 'Chat failed' },
+			async (signal) => {
+				const result = await api<StoryResultPayload>('/chat', {
+					method: 'POST',
+					body: { content: raw },
+					signal,
+					operationId: this.operationId
+				});
+				this.inputDraft = '';
+				await this.applyEmbeddedState(result);
+			},
+			{ reconcile: true }
+		);
 	}
 
 	async improveDraft(): Promise<void> {
 		const text = this.inputDraft.trim();
-		if (!text || this.busy) return;
-		const controller = this.beginAbortable('Improving text…');
-		try {
-			const data = await api<{ text: string }>('/improve', {
-				method: 'POST', body: { text }, signal: controller.signal, operationId: this.operationId
-			});
-			this.inputDraft = data.text;
-			toast('Draft improved');
-		} catch (err) {
-			if (isAbortError(err)) toast('Improvement stopped', 'err');
-			else toast(`Could not improve text: ${(err as Error).message}`, 'err');
-		} finally {
-			this.endAbortable(controller);
-		}
+		if (!text) return;
+		const data = await this.runAbortable(
+			{ busy: 'Improving text…', stopped: 'Improvement stopped', failed: 'Could not improve text' },
+			(signal) => api<{ text: string }>('/improve', {
+				method: 'POST', body: { text }, signal, operationId: this.operationId
+			})
+		);
+		if (data === null) return;
+		this.inputDraft = data.text;
+		toast('Draft improved');
 	}
 
 	async saveEdit(index: number, content: string): Promise<void> {
@@ -317,24 +333,21 @@ export class GamePageController {
 				return;
 			}
 		}
-		const controller = this.beginAbortable('Resending turn…');
-		try {
-			const result = await api<StoryResultPayload>(`/messages/${index}/resend`, {
-				method: 'POST',
-				body: { content, message_id: message?.id ?? null },
-				signal: controller.signal,
-				operationId: this.operationId
-			});
-			this.editingMessageId = null;
-			await this.applyEmbeddedState(result);
-			toast('Turn resent');
-		} catch (err) {
-			if (isAbortError(err)) toast('Generation stopped', 'err');
-			else toast(`Could not resend turn: ${(err as Error).message}`, 'err');
-			await this.reconcileState();
-		} finally {
-			this.endAbortable(controller);
-		}
+		await this.runAbortable(
+			{ busy: 'Resending turn…', stopped: 'Generation stopped', failed: 'Could not resend turn' },
+			async (signal) => {
+				const result = await api<StoryResultPayload>(`/messages/${index}/resend`, {
+					method: 'POST',
+					body: { content, message_id: message?.id ?? null },
+					signal,
+					operationId: this.operationId
+				});
+				this.editingMessageId = null;
+				await this.applyEmbeddedState(result);
+				toast('Turn resent');
+			},
+			{ reconcile: true }
+		);
 	}
 
 	async deleteMessage(index: number): Promise<void> {
@@ -359,63 +372,56 @@ export class GamePageController {
 	}
 
 	async regenerateMessage(index: number): Promise<void> {
-		if (this.busy) return;
-		const controller = this.beginAbortable('Regenerating response…');
-		try {
-			const result = await api<StoryResultPayload>(`/messages/${index}/regenerate`, {
-				method: 'POST',
-				body: { message_id: this.messages[index]?.id ?? null },
-				signal: controller.signal,
-				operationId: this.operationId
-			});
-			await this.applyEmbeddedState(result);
-			toast('Response regenerated');
-		} catch (err) {
-			if (isAbortError(err)) toast('Generation stopped', 'err');
-			else toast(`Could not regenerate response: ${(err as Error).message}`, 'err');
-			await this.reconcileState();
-		} finally {
-			this.endAbortable(controller);
-		}
+		await this.runAbortable(
+			{ busy: 'Regenerating response…', stopped: 'Generation stopped', failed: 'Could not regenerate response' },
+			async (signal) => {
+				const result = await api<StoryResultPayload>(`/messages/${index}/regenerate`, {
+					method: 'POST',
+					body: { message_id: this.messages[index]?.id ?? null },
+					signal,
+					operationId: this.operationId
+				});
+				await this.applyEmbeddedState(result);
+				toast('Response regenerated');
+			},
+			{ reconcile: true }
+		);
 	}
 
 	async translateMessage(index: number): Promise<void> {
-		if (this.busy) return;
 		const message = this.messages[index];
 		if (!message || message.role !== 'assistant') return;
-		const controller = this.beginAbortable(`Translating message ${index + 1}…`);
-		try {
-			const { translation } = await api<{ translation: string }>('/translate', {
-				method: 'POST', body: { text: message.content }, signal: controller.signal, operationId: this.operationId
-			});
-			const result = await api<StoryResultPayload>(`/messages/${index}/translation`, {
-				method: 'POST', body: { translation, message_id: message.id }, signal: controller.signal
-			});
-			await this.applyEmbeddedState(result);
-		} catch (err) {
-			if (isAbortError(err)) toast('Translation stopped', 'err');
-			else toast(`Could not translate: ${(err as Error).message}`, 'err');
-			await this.reconcileState();
-		} finally {
-			this.endAbortable(controller);
-		}
+		await this.runAbortable(
+			{
+				busy: `Translating message ${index + 1}…`,
+				stopped: 'Translation stopped',
+				failed: 'Could not translate'
+			},
+			async (signal) => {
+				const { translation } = await api<{ translation: string }>('/translate', {
+					method: 'POST', body: { text: message.content }, signal, operationId: this.operationId
+				});
+				const result = await api<StoryResultPayload>(`/messages/${index}/translation`, {
+					method: 'POST', body: { translation, message_id: message.id }, signal
+				});
+				await this.applyEmbeddedState(result);
+			},
+			{ reconcile: true }
+		);
 	}
 
 	async summarize(): Promise<void> {
-		if (this.busy || this.messages.length === 0) return;
-		const controller = this.beginAbortable('Summarizing history…');
-		try {
-			this.applyState(await api<StatePayload>('/resummary', {
-				method: 'POST', body: {}, signal: controller.signal, operationId: this.operationId
-			}));
-			toast('History summarized');
-		} catch (err) {
-			if (isAbortError(err)) toast('Summarization stopped', 'err');
-			else toast(`Could not summarize: ${(err as Error).message}`, 'err');
-			await this.reconcileState();
-		} finally {
-			this.endAbortable(controller);
-		}
+		if (this.messages.length === 0) return;
+		await this.runAbortable(
+			{ busy: 'Summarizing history…', stopped: 'Summarization stopped', failed: 'Could not summarize' },
+			async (signal) => {
+				this.applyState(await api<StatePayload>('/resummary', {
+					method: 'POST', body: {}, signal, operationId: this.operationId
+				}));
+				toast('History summarized');
+			},
+			{ reconcile: true }
+		);
 	}
 
 	async undoSummary(): Promise<void> {
@@ -523,11 +529,11 @@ export class GamePageController {
 
 	private async persistSettings(values: SettingsFormValues, closeAfter = true, notify = true): Promise<void> {
 		const payload = {
-			active_provider: 'venice',
 			narrator_parameters: values.narrator_parameters,
 			translation_language: values.translation_language,
 			image_style: values.image_style,
-			providers: { venice: { text_model: values.text_model, image_model: values.image_model } },
+			text_model: values.text_model,
+			image_model: values.image_model,
 			api_key: values.api_key || null
 		};
 		const saved = await api<SettingsPayload>('/settings', { method: 'PUT', body: payload });
@@ -653,20 +659,18 @@ export class GamePageController {
 	 * Returns null when the request could not run or failed; nothing is saved.
 	 */
 	async expandWorldIdea(idea: string): Promise<string | null> {
-		if (this.busy || !idea.trim()) return null;
-		const controller = this.beginAbortable('Expanding world idea…');
-		try {
-			const data = await api<{ text: string }>('/world/expand', {
-				method: 'POST', body: { text: idea }, signal: controller.signal, operationId: this.operationId
-			});
-			return data.text;
-		} catch (err) {
-			if (isAbortError(err)) toast('World expansion stopped', 'err');
-			else toast(`Could not expand the world idea: ${(err as Error).message}`, 'err');
-			return null;
-		} finally {
-			this.endAbortable(controller);
-		}
+		if (!idea.trim()) return null;
+		const data = await this.runAbortable(
+			{
+				busy: 'Expanding world idea…',
+				stopped: 'World expansion stopped',
+				failed: 'Could not expand the world idea'
+			},
+			(signal) => api<{ text: string }>('/world/expand', {
+				method: 'POST', body: { text: idea }, signal, operationId: this.operationId
+			})
+		);
+		return data?.text ?? null;
 	}
 
 	async openMedia(index: number): Promise<void> {
@@ -691,46 +695,41 @@ export class GamePageController {
 	}
 
 	async prepareMedia(instruction: string): Promise<void> {
-		if (this.busy || this.mediaTargetIndex === null || !instruction.trim()) return;
-		const controller = this.beginAbortable('Preparing prompt…');
-		this.mediaPreparing = true;
-		try {
-			const data = await api<{ text: string }>(`/messages/${this.mediaTargetIndex}/media/prepare`, {
-				method: 'POST',
-				body: { kind: 'image', instruction, message_id: this.messages[this.mediaTargetIndex]?.id ?? null },
-				signal: controller.signal,
-				operationId: this.operationId
-			});
-			this.mediaPreparedText = data.text;
-		} catch (err) {
-			if (isAbortError(err)) toast('Preparation stopped', 'err');
-			else toast(`Could not prepare prompt: ${(err as Error).message}`, 'err');
-		} finally {
-			this.mediaPreparing = false;
-			this.endAbortable(controller);
-		}
+		const targetIndex = this.mediaTargetIndex;
+		if (targetIndex === null || !instruction.trim()) return;
+		const data = await this.runAbortable(
+			{ busy: 'Preparing prompt…', stopped: 'Preparation stopped', failed: 'Could not prepare prompt' },
+			async (signal) => {
+				this.mediaPreparing = true;
+				return api<{ text: string }>(`/messages/${targetIndex}/media/prepare`, {
+					method: 'POST',
+					body: { kind: 'image', instruction, message_id: this.messages[targetIndex]?.id ?? null },
+					signal,
+					operationId: this.operationId
+				});
+			},
+			{ onFinally: () => { this.mediaPreparing = false; } }
+		);
+		if (data !== null) this.mediaPreparedText = data.text;
 	}
 
 	async generateMedia(text: string): Promise<void> {
-		if (this.busy || this.mediaTargetIndex === null) return;
 		const targetIndex = this.mediaTargetIndex;
-		const controller = this.beginAbortable('Generating image…');
-		try {
-			this.applyState(await api<StatePayload>(`/messages/${targetIndex}/media`, {
+		if (targetIndex === null) return;
+		const state = await this.runAbortable(
+			{ busy: 'Generating image…', stopped: 'Generation stopped', failed: 'Could not create image' },
+			(signal) => api<StatePayload>(`/messages/${targetIndex}/media`, {
 				method: 'POST',
 				body: { kind: 'image', text, image_style: this.mediaImageStyle, message_id: this.messages[targetIndex]?.id ?? null },
-				signal: controller.signal,
+				signal,
 				operationId: this.operationId
-			}));
-			this.mediaOpen = false;
-			toast('Image created');
-		} catch (err) {
-			if (isAbortError(err)) toast('Generation stopped', 'err');
-			else toast(`Could not create image: ${(err as Error).message}`, 'err');
-			await this.reconcileState();
-		} finally {
-			this.endAbortable(controller);
-		}
+			}),
+			{ reconcile: true }
+		);
+		if (state === null) return;
+		this.applyState(state);
+		this.mediaOpen = false;
+		toast('Image created');
 	}
 
 	async deleteMedia(mediaId: string): Promise<void> {

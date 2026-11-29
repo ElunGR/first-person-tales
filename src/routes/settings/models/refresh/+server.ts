@@ -5,7 +5,7 @@ import { ProviderError, refreshModels } from '$lib/server/providerApi';
 
 export const POST = apiHandler(async () => {
 	try {
-		return json(await refreshModels('venice'));
+		return json(await refreshModels());
 	} catch (exc) {
 		if (exc instanceof ProviderError) throw new HttpError(502, exc.message);
 		throw exc;

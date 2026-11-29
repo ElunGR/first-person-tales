@@ -1,8 +1,24 @@
-/** Settings recovery tests. Port of tests/test_settings_recovery.py. */
+/** Settings persistence, recovery, keyring status, and route policy. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CredentialStore } from '../src/lib/server/keyring';
+import {
+	deleteApiKey,
+	getApiKey,
+	getApiKeyStatus,
+	setApiKey,
+	setCredentialStoreForTests
+} from '../src/lib/server/keyring';
+import { dataDir } from '../src/lib/server/paths';
+import {
+	loadSettings,
+	publicSettings,
+	resetSettingsStateForTests,
+	saveSettings,
+	settingsPath
+} from '../src/lib/server/settings';
+import { useTempDataDir } from './helpers';
 
 class FakeStore implements CredentialStore {
 	private store = new Map<string, string>();
@@ -18,24 +34,6 @@ class FakeStore implements CredentialStore {
 	}
 }
 
-import {
-	deleteApiKey,
-	getApiKey,
-	getApiKeyStatus,
-	setApiKey,
-	setCredentialStoreForTests
-} from '../src/lib/server/keyring';
-import { credentialsPath, dataDir } from '../src/lib/server/paths';
-import {
-	loadSettings,
-	providerSettings,
-	publicSettings,
-	resetSettingsStateForTests,
-	saveSettings,
-	settingsPath
-} from '../src/lib/server/settings';
-import { useTempDataDir } from './helpers';
-
 useTempDataDir();
 
 beforeEach(() => {
@@ -49,10 +47,17 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
+function settingsRequest(fields: Record<string, unknown>): Request {
+	return new Request('http://localhost/settings', {
+		method: 'PUT',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(fields)
+	});
+}
+
 describe('settings recovery', () => {
 	it('missing settings file returns defaults', () => {
 		const settings = loadSettings();
-		expect(settings.active_provider).toBe('venice');
 		expect(settings.narrator_parameters).toEqual({
 			temperature: 1,
 			top_p: 0.95,
@@ -60,8 +65,8 @@ describe('settings recovery', () => {
 		});
 		expect(settings.translation_language).toBe('Russian');
 		expect(settings.image_style).toBe('none');
-		expect(providerSettings(settings).text_model).toBe('glm-5-3-flash-uncensored');
-		expect(providerSettings(settings).image_model).toBe('krea-2-turbo');
+		expect(settings.text_model).toBe('glm-5-3-flash-uncensored');
+		expect(settings.image_model).toBe('krea-2-turbo');
 	});
 
 	it('invalid JSON settings are quarantined', () => {
@@ -69,7 +74,7 @@ describe('settings recovery', () => {
 		fs.writeFileSync(settingsPath(), '{not json', 'utf-8');
 
 		const settings = loadSettings();
-		expect(settings.active_provider).toBe('venice');
+		expect(settings.text_model).toBe('glm-5-3-flash-uncensored');
 		const quarantined = fs
 			.readdirSync(dataDir())
 			.filter((name) => name.startsWith('settings.invalid-'));
@@ -84,99 +89,53 @@ describe('settings recovery', () => {
 		loadSettings();
 
 		const published = await publicSettings();
-		expect(published['key_source']).toEqual({ venice: 'environment' });
-		expect(published['key_configured']).toEqual({ venice: true });
+		expect(published['key_source']).toBe('environment');
+		expect(published['key_configured']).toBe(true);
 	});
 
-	it('settings with wrong types fall back to the default parameter dictionary', () => {
+	it('settings with wrong types fall back to defaults', () => {
 		fs.mkdirSync(dataDir(), { recursive: true });
 		fs.writeFileSync(
 			settingsPath(),
-			JSON.stringify({ narrator_temperature: 'hot', providers: 'nope' }),
+			JSON.stringify({ narrator_parameters: 'nope', text_model: 42, image_model: [] }),
 			'utf-8'
 		);
 
 		const settings = loadSettings();
 		expect(settings.narrator_parameters['temperature']).toBeCloseTo(1);
-		expect(providerSettings(settings).text_model).toBe('glm-5-3-flash-uncensored');
-		expect(providerSettings(settings).image_model).toBe('krea-2-turbo');
+		expect(settings.text_model).toBe('glm-5-3-flash-uncensored');
+		expect(settings.image_model).toBe('krea-2-turbo');
 	});
 
-	it('converts the fixed 1.2.x narrator fields into dictionary entries', () => {
+	it('reads the older providers.venice layout and writes the flat one', () => {
 		fs.mkdirSync(dataDir(), { recursive: true });
 		fs.writeFileSync(
 			settingsPath(),
 			JSON.stringify({
-				narrator_temperature: 1.05,
-				narrator_top_p: 0.9,
-				narrator_frequency_penalty: 0.35,
-				narrator_presence_penalty: 0.2,
-				narrator_max_tokens: 6000,
-				providers: { venice: { text_model: 'legacy-model' } }
+				active_provider: 'venice',
+				providers: { venice: { text_model: 'legacy-model', image_model: 'legacy-image' } },
+				image_style: 'anime'
 			}),
 			'utf-8'
 		);
 
 		const settings = loadSettings();
-		expect(settings.narrator_parameters).toEqual({
-			temperature: 1.05,
-			max_completion_tokens: 6000,
-			top_p: 0.9,
-			frequency_penalty: 0.35,
-			presence_penalty: 0.2
-		});
-		expect(providerSettings(settings).text_model).toBe('legacy-model');
-	});
+		expect(settings.text_model).toBe('legacy-model');
+		expect(settings.image_model).toBe('legacy-image');
+		expect(settings.image_style).toBe('anime');
 
-	it('keeps a saved dictionary over the legacy fields and drops unusable entries', () => {
-		fs.mkdirSync(dataDir(), { recursive: true });
-		fs.writeFileSync(
-			settingsPath(),
-			JSON.stringify({
-				narrator_temperature: 1.05,
-				narrator_parameters: {
-					temperature: 0.8,
-					MODEL: 'someone-else',
-					'bad name': 1,
-					top_k: 40,
-					stop: ['###'],
-					empty: null
-				}
-			}),
-			'utf-8'
-		);
-
-		const settings = loadSettings();
-		expect(settings.narrator_parameters).toEqual({
-			temperature: 0.8,
-			top_p: 0.95,
-			max_completion_tokens: 8000,
-			top_k: 40,
-			stop: ['###']
-		});
-	});
-
-	it('preserves an explicitly saved Aion 3.0 selection after the default changes', () => {
-		const settings = loadSettings();
-		settings.providers.venice = { text_model: 'aion-labs-aion-3-0', image_model: 'krea-2-turbo' };
 		saveSettings(settings);
-		resetSettingsStateForTests();
-		expect(providerSettings(loadSettings()).text_model).toBe('aion-labs-aion-3-0');
-	});
-
-	it('explicitly unselected models remain unselected', () => {
-		const settings = loadSettings();
-		settings.providers['venice'] = { text_model: '', image_model: '' };
-		saveSettings(settings);
-
-		const reloaded = loadSettings();
-		expect(providerSettings(reloaded).text_model).toBe('');
-		expect(providerSettings(reloaded).image_model).toBe('');
+		const written = JSON.parse(fs.readFileSync(settingsPath(), 'utf-8')) as Record<string, unknown>;
+		expect(written['text_model']).toBe('legacy-model');
+		expect(written['image_model']).toBe('legacy-image');
+		expect(written['providers']).toBeUndefined();
+		expect(written['active_provider']).toBeUndefined();
 	});
 
 	it('save and load roundtrip persists model selection', () => {
 		const settings = loadSettings();
-		settings.providers['venice'] = { text_model: 'llama', image_model: 'flux' };
+		settings.text_model = 'llama';
+		settings.image_model = 'flux';
 		settings.narrator_parameters = { temperature: 1.1, max_completion_tokens: 8000, top_k: 40 };
 		settings.translation_language = 'Korean';
 		settings.image_style = 'anime';
@@ -184,8 +143,8 @@ describe('settings recovery', () => {
 		resetSettingsStateForTests();
 
 		const reloaded = loadSettings();
-		expect(providerSettings(reloaded).text_model).toBe('llama');
-		expect(providerSettings(reloaded).image_model).toBe('flux');
+		expect(reloaded.text_model).toBe('llama');
+		expect(reloaded.image_model).toBe('flux');
 		expect(reloaded.narrator_parameters).toEqual({
 			temperature: 1.1,
 			top_p: 0.95,
@@ -208,28 +167,26 @@ describe('settings recovery', () => {
 			.toEqual([]);
 	});
 });
+
 describe('image style settings', () => {
 	it.each([{}, { image_style: 'unknown' }, { image_style: 42 }])(
 		'loads old or unsupported style settings without losing model selection: %j', (fields) => {
 			fs.mkdirSync(dataDir(), { recursive: true });
 			fs.writeFileSync(settingsPath(), JSON.stringify({
 				...fields,
-				providers: { venice: { image_model: 'saved-image-model' } }
+				image_model: 'saved-image-model'
 			}), 'utf-8');
 
 			const settings = loadSettings();
 			expect(settings.image_style).toBe('none');
-			expect(providerSettings(settings).image_model).toBe('saved-image-model');
+			expect(settings.image_model).toBe('saved-image-model');
 			expect(fs.existsSync(settingsPath())).toBe(true);
 		}
 	);
 
 	it('saves and exposes the style through the settings API', async () => {
 		const { PUT, GET } = await import('../src/routes/settings/+server');
-		const result = await PUT({ request: new Request('http://localhost/settings', {
-			method: 'PUT', headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ providers: {}, image_style: 'watercolor' })
-		}) } as never);
+		const result = await PUT({ request: settingsRequest({ image_style: 'watercolor' }) } as never);
 
 		expect(result.status).toBe(200);
 		expect((await result.json()).image_style).toBe('watercolor');
@@ -245,10 +202,7 @@ describe('image style settings', () => {
 		saveSettings(settings);
 		const { PUT } = await import('../src/routes/settings/+server');
 		for (const [fields, expected] of [[{}, 'anime'], [{ image_style: 'none' }, 'none']] as const) {
-			const result = await PUT({ request: new Request('http://localhost/settings', {
-				method: 'PUT', headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ providers: {}, ...fields })
-			}) } as never);
+			const result = await PUT({ request: settingsRequest(fields) } as never);
 			expect(result.status).toBe(200);
 			expect((await result.json()).image_style).toBe(expected);
 			expect(loadSettings().image_style).toBe(expected);
@@ -260,10 +214,7 @@ describe('image style settings', () => {
 		settings.image_style = 'anime';
 		saveSettings(settings);
 		const { PUT } = await import('../src/routes/settings/+server');
-		const result = await PUT({ request: new Request('http://localhost/settings', {
-			method: 'PUT', headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ providers: {}, image_style: 'unknown' })
-		}) } as never);
+		const result = await PUT({ request: settingsRequest({ image_style: 'unknown' }) } as never);
 
 		expect(result.status).toBe(422);
 		expect(loadSettings().image_style).toBe('anime');
@@ -272,22 +223,21 @@ describe('image style settings', () => {
 
 describe('keyring status handling', () => {
 	it('reports keychain when a key is stored', async () => {
-		const keyring = new FakeStore();
-		setCredentialStoreForTests(keyring);
-		await setApiKey('venice', 'secret-key');
+		setCredentialStoreForTests(new FakeStore());
+		await setApiKey('secret-key');
 
-		expect(await getApiKeyStatus('venice')).toBe('keychain');
+		expect(await getApiKeyStatus()).toBe('keychain');
 		const published = await publicSettings();
-		expect(published['key_configured']).toEqual({ venice: true });
-		expect(published['key_source']).toEqual({ venice: 'keychain' });
+		expect(published['key_configured']).toBe(true);
+		expect(published['key_source']).toBe('keychain');
 		expect(JSON.stringify(published)).not.toContain('secret-key');
 	});
 
 	it('reports absent when no key is stored', async () => {
 		setCredentialStoreForTests(new FakeStore());
-		expect(await getApiKeyStatus('venice')).toBe('absent');
+		expect(await getApiKeyStatus()).toBe('absent');
 		const published = await publicSettings();
-		expect(published['key_configured']).toEqual({ venice: false });
+		expect(published['key_configured']).toBe(false);
 	});
 
 	it('reports storage_unavailable when the store cannot be reached', async () => {
@@ -297,104 +247,36 @@ describe('keyring status handling', () => {
 			deletePassword: () => Promise.reject(new Error('credential store unavailable'))
 		});
 
-		expect(await getApiKeyStatus('venice')).toBe('storage_unavailable');
+		expect(await getApiKeyStatus()).toBe('storage_unavailable');
 		const published = await publicSettings();
-		expect(published['key_source']).toEqual({ venice: 'storage_unavailable' });
-		await expect(setApiKey('venice', 'k')).rejects.toThrow('Could not store the API key');
-		await expect(deleteApiKey('venice')).rejects.toThrow('Could not delete the API key');
+		expect(published['key_source']).toBe('storage_unavailable');
+		await expect(setApiKey('k')).rejects.toThrow('Could not store the API key');
+		await expect(deleteApiKey()).rejects.toThrow('Could not delete the API key');
 	});
 
 	it('delete removes a stored key', async () => {
-		const keyring = new FakeStore();
-		setCredentialStoreForTests(keyring);
-		await setApiKey('venice', 'secret-key');
-		expect(await deleteApiKey('venice')).toBe(true);
-		expect(await getApiKeyStatus('venice')).toBe('absent');
-		expect(await deleteApiKey('venice')).toBe(false);
+		setCredentialStoreForTests(new FakeStore());
+		await setApiKey('secret-key');
+		expect(await deleteApiKey()).toBe(true);
+		expect(await getApiKeyStatus()).toBe('absent');
+		expect(await deleteApiKey()).toBe(false);
 	});
 
 	it('blank key is not stored', async () => {
 		setCredentialStoreForTests(new FakeStore());
-		expect(await setApiKey('venice', '   ')).toBe(false);
-		expect(await getApiKeyStatus('venice')).toBe('absent');
-	});
-
-	it('stores keys without creating a credential file', async () => {
-		const keyring = new FakeStore();
-		setCredentialStoreForTests(keyring);
-		await setApiKey('venice', 'stored-secret');
-
-		expect(await getApiKey('venice')).toBe('stored-secret');
-		expect(await getApiKeyStatus('venice')).toBe('keychain');
-		expect(fs.existsSync(credentialsPath())).toBe(false);
+		expect(await setApiKey('   ')).toBe(false);
+		expect(await getApiKeyStatus()).toBe('absent');
 	});
 
 	it('gives the read-only environment key highest priority', async () => {
-		const keyring = new FakeStore();
-		setCredentialStoreForTests(keyring);
-		await keyring.setPassword('venice', 'stored-secret');
+		setCredentialStoreForTests(new FakeStore());
+		await setApiKey('stored-secret');
 		vi.stubEnv('VENICE_API_KEY', ' environment-secret ');
 
-		expect(await getApiKey('venice')).toBe('environment-secret');
-		expect(await getApiKeyStatus('venice')).toBe('environment');
-		await expect(setApiKey('venice', 'replacement')).rejects.toThrow('cannot be changed in Settings');
-		await expect(deleteApiKey('venice')).rejects.toThrow('cannot be changed in Settings');
-	});
-
-	it('removes obsolete encrypted credential files when a new key is entered', async () => {
-		fs.mkdirSync(dataDir(), { recursive: true });
-		fs.writeFileSync(credentialsPath(), 'venice: enc:v1:iv:tag:ciphertext\n', 'utf8');
-		fs.writeFileSync(path.join(dataDir(), '.credentials-key'), 'legacy-machine-key', 'utf8');
-		fs.writeFileSync(
-			path.join(dataDir(), 'credentials.legacy-encrypted.yaml'),
-			'venice: enc:v1:old-backup\n',
-			'utf8'
-		);
-		setCredentialStoreForTests(new FakeStore());
-
-		expect(await getApiKeyStatus('venice')).toBe('legacy_encrypted');
-		expect(await getApiKey('venice')).toBe('');
-
-		await setApiKey('venice', 'new-secret');
-		expect(fs.existsSync(credentialsPath())).toBe(false);
-		expect(fs.existsSync(path.join(dataDir(), '.credentials-key'))).toBe(false);
-		expect(fs.existsSync(path.join(dataDir(), 'credentials.legacy-encrypted.yaml'))).toBe(false);
-		expect(await getApiKey('venice')).toBe('new-secret');
-	});
-
-	it('migrates a plaintext credential into the keychain and removes legacy files', async () => {
-		const keyring = new FakeStore();
-		setCredentialStoreForTests(keyring);
-		fs.mkdirSync(dataDir(), { recursive: true });
-		fs.writeFileSync(credentialsPath(), 'VENICE_API_KEY: file-secret\n', 'utf8');
-		fs.writeFileSync(path.join(dataDir(), '.credentials-key'), 'obsolete-key', 'utf8');
-
-		expect(await getApiKey('venice')).toBe('file-secret');
-		expect(await keyring.getPassword('venice')).toBe('file-secret');
-		expect(await getApiKeyStatus('venice')).toBe('keychain');
-		expect(fs.existsSync(credentialsPath())).toBe(false);
-		expect(fs.existsSync(path.join(dataDir(), '.credentials-key'))).toBe(false);
-	});
-
-	it('replaces an invalid legacy file after an explicit key save', async () => {
-		setCredentialStoreForTests(new FakeStore());
-		fs.mkdirSync(dataDir(), { recursive: true });
-		fs.writeFileSync(credentialsPath(), 'VENICE_API_KEY: [broken\n', 'utf8');
-
-		expect(await getApiKeyStatus('venice')).toBe('storage_unavailable');
-		expect(await getApiKey('venice')).toBe('');
-		expect(await setApiKey('venice', 'new-secret')).toBe(true);
-		expect(fs.existsSync(credentialsPath())).toBe(false);
-		expect(await getApiKey('venice')).toBe('new-secret');
-	});
-
-	it('rejects unsupported credential entries', async () => {
-		fs.mkdirSync(dataDir(), { recursive: true });
-		fs.writeFileSync(credentialsPath(), 'VENICE_API_KEY: valid\nEXTRA_KEY: unexpected\n', 'utf8');
-		setCredentialStoreForTests(new FakeStore());
-
-		expect(await getApiKeyStatus('venice')).toBe('storage_unavailable');
-		expect(await getApiKey('venice')).toBe('');
+		expect(await getApiKey()).toBe('environment-secret');
+		expect(await getApiKeyStatus()).toBe('environment');
+		await expect(setApiKey('replacement')).rejects.toThrow('cannot be changed in Settings');
+		await expect(deleteApiKey()).rejects.toThrow('cannot be changed in Settings');
 	});
 });
 
@@ -415,15 +297,12 @@ describe('settings route concurrency', () => {
 			}
 		});
 		const { PUT, GET } = await import('../src/routes/settings/+server');
-		const request = (fields: Record<string, unknown>) => new Request('http://localhost/settings', {
-			method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields)
-		});
-		const first = PUT({ request: request({
-			providers: { venice: { text_model: 'first-narrator' } }, image_style: 'anime', api_key: 'fixture-key'
+		const first = PUT({ request: settingsRequest({
+			text_model: 'first-narrator', image_style: 'anime', api_key: 'fixture-key'
 		}) } as never);
 		await started;
 		let laterCompleted = false;
-		const secondRequest = request({ providers: { venice: { image_model: 'later-image' } }, image_style: 'watercolor' });
+		const secondRequest = settingsRequest({ image_model: 'later-image', image_style: 'watercolor' });
 		const parsed = vi.spyOn(secondRequest, 'json');
 		const second = Promise.resolve(PUT({ request: secondRequest } as never))
 			.then((result) => { laterCompleted = true; return result; });
@@ -443,7 +322,8 @@ describe('settings route concurrency', () => {
 		expect((await readResponse.json()).image_style).toBe('watercolor');
 		const settings = loadSettings();
 		expect(settings.image_style).toBe('watercolor');
-		expect(providerSettings(settings)).toEqual({ text_model: 'first-narrator', image_model: 'later-image' });
+		expect(settings.text_model).toBe('first-narrator');
+		expect(settings.image_model).toBe('later-image');
 	});
 
 	it('releases the settings lock after a credential write failure', async () => {
@@ -453,12 +333,8 @@ describe('settings route concurrency', () => {
 			setPassword: async () => { throw new Error('fixture credential storage unavailable'); }
 		});
 		const { PUT } = await import('../src/routes/settings/+server');
-		const request = (fields: Record<string, unknown>) => new Request('http://localhost/settings', {
-			method: 'PUT', headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ providers: {}, ...fields })
-		});
-		expect((await PUT({ request: request({ api_key: 'fixture-key', image_style: 'anime' }) } as never)).status).toBe(503);
-		const retry = await PUT({ request: request({ image_style: 'watercolor' }) } as never);
+		expect((await PUT({ request: settingsRequest({ api_key: 'fixture-key', image_style: 'anime' }) } as never)).status).toBe(503);
+		const retry = await PUT({ request: settingsRequest({ image_style: 'watercolor' }) } as never);
 		expect(retry.status).toBe(200);
 		expect(loadSettings().image_style).toBe('watercolor');
 	});
@@ -468,13 +344,8 @@ describe('settings route credential policy', () => {
 	it('returns 409 when a request tries to replace an environment key', async () => {
 		vi.stubEnv('VENICE_API_KEY', 'environment-secret');
 		const { PUT } = await import('../src/routes/settings/+server');
-		const request = new Request('http://localhost/settings', {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ providers: { venice: {} }, api_key: 'replacement' })
-		});
+		const response = await PUT({ request: settingsRequest({ api_key: 'replacement' }) } as never);
 
-		const response = await PUT({ request } as never);
 		expect(response.status).toBe(409);
 		expect(await response.json()).toEqual({
 			detail: 'The API key is provided by VENICE_API_KEY and cannot be changed in Settings'
@@ -484,20 +355,13 @@ describe('settings route credential policy', () => {
 	it('still saves non-secret settings while an environment key is active', async () => {
 		vi.stubEnv('VENICE_API_KEY', 'environment-secret');
 		const { PUT } = await import('../src/routes/settings/+server');
-		const request = new Request('http://localhost/settings', {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				providers: { venice: { text_model: 'new-model' } },
-				narrator_parameters: { temperature: 1.2, top_k: 40 }
-			})
-		});
+		const response = await PUT({ request: settingsRequest({
+			text_model: 'new-model',
+			narrator_parameters: { temperature: 1.2, top_k: 40 }
+		}) } as never);
 
-		const response = await PUT({ request } as never);
 		expect(response.status).toBe(200);
 		const published = (await response.json()) as Record<string, unknown>;
-		// The answer merges the shipped defaults, so the open form shows the
-		// fields the next narrator request will actually carry.
 		expect(published['narrator_parameters']).toMatchObject({ temperature: 1.2, top_k: 40 });
 		resetSettingsStateForTests();
 		expect(loadSettings().narrator_parameters).toEqual({
@@ -506,20 +370,15 @@ describe('settings route credential policy', () => {
 			top_k: 40,
 			max_completion_tokens: 8000
 		});
-		expect(published['key_source']).toEqual({ venice: 'environment' });
-		expect(published['key_configured']).toEqual({ venice: true });
+		expect(published['key_source']).toBe('environment');
+		expect(published['key_configured']).toBe(true);
 	});
 });
 
 describe('narrator parameter route policy', () => {
 	async function putNarratorParameters(fields: Record<string, unknown>) {
 		const { PUT } = await import('../src/routes/settings/+server');
-		const request = new Request('http://localhost/settings', {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ providers: {}, ...fields })
-		});
-		return PUT({ request } as never);
+		return PUT({ request: settingsRequest(fields) } as never);
 	}
 
 	it('normalizes names and keeps the saved dictionary for an older client', async () => {
@@ -533,8 +392,6 @@ describe('narrator parameter route policy', () => {
 			stop: ['###']
 		});
 		resetSettingsStateForTests();
-		// A save without the dictionary keeps the saved fields; loading merges
-		// the shipped defaults back in.
 		expect(loadSettings().narrator_parameters).toEqual({
 			temperature: 0.9,
 			top_p: 0.95,

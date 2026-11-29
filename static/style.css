@@ -457,7 +457,7 @@ label {
   display: block;
   width: 100%;
   height: min(38vh, 300px);
-  background: url('/assets/story-welcome.png') center 42% / cover;
+  background: url('/assets/story-welcome.webp') center 42% / cover;
   border: 1px solid rgba(239, 173, 98, 0.24);
   border-radius: 18px;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.32), 0 0 28px rgba(239, 173, 98, 0.07);

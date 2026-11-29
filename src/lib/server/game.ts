@@ -5,7 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { CREATIVE_UTILITY_TEMPERATURE, UTILITY_TEMPERATURE, WORLD_EXPANSION_MAX_TOKENS } from './config';
-import { IndexError, ValueError } from './errors';
+import { AppError } from './errors';
 import type { CompletionProvider } from './llm';
 import { newMessage, type MediaKind, type Message } from './models';
 import { composeRoleplayContext, formatPrompt, getPrompt } from './prompts';
@@ -65,20 +65,49 @@ function recordNarratorPromptTokens(session: Session, llm: CompletionProvider): 
 /**
  * Sampling options for a narrator completion from persisted settings.
  *
- * The dictionary is sent as written, including the defaults the app ships. The
- * only override is the Regenerate temperature: a retry after a repetition loop
- * is the one place where a fresher sample matters more than the saved value.
+ * The dictionary is sent as written, including the defaults the app ships.
  */
-function narratorCompletionOptions(overrides: { temperature?: number } | null) {
+function narratorCompletionOptions() {
 	const settings: AppSettings = loadSettings();
-	const parameters = { ...settings.narrator_parameters };
-	if (overrides?.temperature !== undefined) parameters['temperature'] = overrides.temperature;
-	return { parameters };
+	return { parameters: { ...settings.narrator_parameters } };
 }
 
 export interface StoryOperationOptions {
-	temperature?: number;
 	signal?: AbortSignal;
+}
+
+interface NarratorTurnOptions extends StoryOperationOptions {
+	/** Truncating turns can orphan images, so the caller opts into cleanup. */
+	cleanupMedia?: boolean;
+}
+
+/**
+ * Prepare the branch, run one narrator request, and commit the assistant reply.
+ * The transcript snapshot makes an LLM failure leave no partial turn on disk.
+ */
+async function narratorTurn(
+	session: Session,
+	llm: CompletionProvider,
+	prepare: (session: Session) => void,
+	options: NarratorTurnOptions = {}
+): Promise<Message> {
+	const snapshot = session.snapshotTranscript();
+	try {
+		prepare(session);
+		const reply = await llm.complete(buildNarratorMessages(session), {
+			...narratorCompletionOptions(),
+			signal: options.signal
+		});
+		recordNarratorPromptTokens(session, llm);
+		const assistant = newMessage({ role: 'assistant', content: reply.trim() });
+		session.appendMessage(assistant, { persist: false });
+		session.save();
+		if (options.cleanupMedia) cleanupUnreferencedMediaFiles(session);
+		return assistant;
+	} catch (err) {
+		session.restoreTranscript(snapshot, { persist: false });
+		throw err;
+	}
 }
 
 /**
@@ -93,22 +122,12 @@ export async function chat(
 	llm: CompletionProvider,
 	options: StoryOperationOptions = {}
 ): Promise<Message> {
-	const snapshot = session.snapshotTranscript();
-	try {
-		session.appendMessage(newMessage({ role: 'user', content }), { persist: false });
-		const reply = await llm.complete(buildNarratorMessages(session), {
-			...narratorCompletionOptions(options.temperature === undefined ? null : { temperature: options.temperature }),
-			signal: options.signal
-		});
-		recordNarratorPromptTokens(session, llm);
-		const assistant = newMessage({ role: 'assistant', content: reply.trim() });
-		session.appendMessage(assistant, { persist: false });
-		session.save();
-		return assistant;
-	} catch (err) {
-		session.restoreTranscript(snapshot, { persist: false });
-		throw err;
-	}
+	return narratorTurn(
+		session,
+		llm,
+		(s) => s.appendMessage(newMessage({ role: 'user', content }), { persist: false }),
+		{ signal: options.signal }
+	);
 }
 
 /**
@@ -124,25 +143,14 @@ export async function regenerate(
 	options: StoryOperationOptions = {}
 ): Promise<Message> {
 	if (index < 0 || index >= session.messages.length) {
-		throw new IndexError(String(index));
+		throw new AppError(404, 'message not found');
 	}
-	const snapshot = session.snapshotTranscript();
-	try {
-		session.truncateFrom(index, false, { persist: false });
-		const reply = await llm.complete(buildNarratorMessages(session), {
-			...narratorCompletionOptions(options.temperature === undefined ? null : { temperature: options.temperature }),
-			signal: options.signal
-		});
-		recordNarratorPromptTokens(session, llm);
-		const assistant = newMessage({ role: 'assistant', content: reply.trim() });
-		session.appendMessage(assistant, { persist: false });
-		session.save();
-		cleanupUnreferencedMediaFiles(session);
-		return assistant;
-	} catch (err) {
-		session.restoreTranscript(snapshot, { persist: false });
-		throw err;
-	}
+	return narratorTurn(
+		session,
+		llm,
+		(s) => s.truncateFrom(index, false, { persist: false }),
+		{ signal: options.signal, cleanupMedia: true }
+	);
 }
 
 /**
@@ -160,39 +168,30 @@ export async function resend(
 ): Promise<Message> {
 	const text = (content || '').trim();
 	if (!text) {
-		throw new ValueError('content is required');
+		throw new AppError(400, 'content is required');
 	}
 	if (index < 0 || index >= session.messages.length) {
-		throw new IndexError(String(index));
+		throw new AppError(404, 'message not found');
 	}
 	const target = session.messages[index];
 	if (target.kind === 'branch') {
-		throw new ValueError('branch messages cannot be resent');
+		throw new AppError(400, 'branch messages cannot be resent');
 	}
 	if (target.role !== 'user') {
-		throw new ValueError('only user messages can be resent');
+		throw new AppError(400, 'only user messages can be resent');
 	}
-	const snapshot = session.snapshotTranscript();
-	try {
-		session.messages[index] = { ...target, content: text, translation_ru: null };
-		session.messages = session.messages.slice(0, index + 1);
-		const remainingIds = new Set(session.messages.map((message) => message.id));
-		session.media = session.media.filter((item) => remainingIds.has(item.message_id));
-		session.reconcileNarratorStart();
-		const reply = await llm.complete(buildNarratorMessages(session), {
-			...narratorCompletionOptions(options.temperature === undefined ? null : { temperature: options.temperature }),
-			signal: options.signal
-		});
-		recordNarratorPromptTokens(session, llm);
-		const assistant = newMessage({ role: 'assistant', content: reply.trim() });
-		session.appendMessage(assistant, { persist: false });
-		session.save();
-		cleanupUnreferencedMediaFiles(session);
-		return assistant;
-	} catch (err) {
-		session.restoreTranscript(snapshot, { persist: false });
-		throw err;
-	}
+	return narratorTurn(
+		session,
+		llm,
+		(s) => {
+			s.messages[index] = { ...target, content: text, translation_ru: null };
+			s.messages = s.messages.slice(0, index + 1);
+			const remainingIds = new Set(s.messages.map((message) => message.id));
+			s.media = s.media.filter((item) => remainingIds.has(item.message_id));
+			s.reconcileNarratorStart();
+		},
+		{ signal: options.signal, cleanupMedia: true }
+	);
 }
 
 /**
@@ -210,7 +209,7 @@ export async function resummary(
 	options: { signal?: AbortSignal } = {}
 ): Promise<Message> {
 	if (session.messages.length === 0) {
-		throw new ValueError('History is empty; there is nothing to summarize');
+		throw new AppError(400, 'History is empty; there is nothing to summarize');
 	}
 	const raw = await llm.complete(buildSummaryMessages(session), {
 		parameters: { temperature: UTILITY_TEMPERATURE },
@@ -218,7 +217,7 @@ export async function resummary(
 	});
 	const digest = raw.trim();
 	if (!digest) {
-		throw new ValueError('The narrator returned an empty summary');
+		throw new AppError(400, 'The narrator returned an empty summary');
 	}
 
 	const previousStart = session.narratorStart;
@@ -251,7 +250,7 @@ export async function resummary(
  */
 export function undoResummary(session: Session): Message {
 	if (session.summaryCheckpoints.length === 0) {
-		throw new ValueError('Nothing to undo; there are no summaries');
+		throw new AppError(400, 'Nothing to undo; there are no summaries');
 	}
 
 	const checkpoint = session.summaryCheckpoints[session.summaryCheckpoints.length - 1];
@@ -261,7 +260,7 @@ export function undoResummary(session: Session): Message {
 		session.summaryCheckpoints.pop();
 		session.reconcileNarratorStart();
 		session.save();
-		throw new ValueError('The summary checkpoint is stale');
+		throw new AppError(400, 'The summary checkpoint is stale');
 	}
 
 	const branch = session.messages[branchIdx];
@@ -367,18 +366,18 @@ export async function prepareMediaText(
 	options: { instruction?: string; llm: CompletionProvider; signal?: AbortSignal }
 ): Promise<string> {
 	if (index < 0 || index >= session.messages.length) {
-		throw new IndexError(String(index));
+		throw new AppError(404, 'message not found');
 	}
 	const target = session.messages[index];
 	if (target.role !== 'assistant' || target.kind === 'branch') {
-		throw new ValueError('media can be prepared only for narrator messages');
+		throw new AppError(400, 'media can be prepared only for narrator messages');
 	}
 	if (kind !== 'image') {
-		throw new ValueError(`invalid media kind: ${kind}`);
+		throw new AppError(400, `invalid media kind: ${kind}`);
 	}
 	const requested = (options.instruction || '').trim();
 	if (!requested) {
-		throw new ValueError('describe the specific subject or moment to show before preparing media');
+		throw new AppError(400, 'describe the specific subject or moment to show before preparing media');
 	}
 	const raw = await options.llm.complete(
 		buildImageRewriteMessages(session, index, requested),

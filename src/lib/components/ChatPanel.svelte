@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { MessageSearchIndex } from '$lib/frontend/helpers';
 	import type { ContextLabel } from '$lib/frontend/gamePage.svelte';
 	import type { MediaRecord, Message } from '$lib/frontend/types';
 	import MessageCard from './MessageCard.svelte';
@@ -61,16 +60,8 @@
 	} = $props();
 
 	const EMPTY_ATTACHMENTS: MediaRecord[] = [];
-	const searchIndex = new MessageSearchIndex();
-	let historySearch = $state('');
 	let messagesBox: HTMLDivElement | undefined = $state(undefined);
 	let wasAtBottom = true;
-
-	const visibleMessages = $derived.by(() => {
-		const query = historySearch.trim().toLocaleLowerCase();
-		const items = messages.map((message, index) => ({ message, index }));
-		return query ? items.filter(({ message }) => searchIndex.matches(message, query)) : items;
-	});
 
 	$effect(() => {
 		const box = messagesBox;
@@ -109,7 +100,7 @@
 					<p>Enter a first-person action below, or use <code>[OOC: …]</code> to guide the narrator.</p>
 				</section>
 			{:else}
-				{#each visibleMessages as { message, index } (message.id ?? `idx-${index}`)}
+				{#each messages as message, index (message.id ?? `idx-${index}`)}
 					<MessageCard
 						{message}
 						{index}
@@ -131,11 +122,6 @@
 				{/each}
 			{/if}
 		</div>
-
-		<label class="history-search hidden">
-			<span>Search history</span>
-			<input type="search" placeholder="Find in messages…" bind:value={historySearch} />
-		</label>
 
 		<div class="composer">
 			<textarea

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { HttpError } from './http';
 import { dataDir, localPromptsPath, sessionPath } from './paths';
+import { writeFileAtomic } from './fsAtomic';
 
 const SnapshotSchema = z.strictObject({
 	path: z.string(),
@@ -41,21 +42,10 @@ export function assertNoPendingGameImport(): void {
 
 /** Same-directory temp, fsync, then rename; preserves exact UTF-8 bytes on restore. */
 export function writeImportFileAtomic(target: string, bytes: Buffer): void {
-	fs.mkdirSync(path.dirname(target), { recursive: true });
-	const temporary = path.join(path.dirname(target), `.game-import-${crypto.randomUUID()}.tmp`);
-	try {
-		const fd = fs.openSync(temporary, 'wx', 0o600);
-		try {
-			fs.writeFileSync(fd, bytes);
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		fs.renameSync(temporary, target);
-	} catch (error) {
-		try { fs.unlinkSync(temporary); } catch { /* Never remove a durable target. */ }
-		throw error;
-	}
+	writeFileAtomic(target, bytes, {
+		mode: 0o600,
+		tempName: (directory) => path.join(directory, `.game-import-${crypto.randomUUID()}.tmp`)
+	});
 }
 
 function snapshot(target: string): Snapshot {

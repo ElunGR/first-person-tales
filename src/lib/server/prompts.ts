@@ -1,11 +1,9 @@
 /** Load public prompts and optional Git-ignored character/world descriptions. */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import YAML from 'yaml';
 import { localPromptsPath, promptsPath } from './paths';
 import { assertNoPendingGameImport } from './gameImportTransaction';
-import { writeAllBytes } from './mediaIo';
+import { writeFileAtomic } from './fsAtomic';
 
 const PROMPTS_NAME = 'prompts.yaml';
 const LOCAL_PROMPTS_NAME = 'prompts.local.yaml';
@@ -148,28 +146,7 @@ function writeLocalDescriptions(local: Record<string, string>): void {
 		return;
 	}
 
-	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	const temporary = path.join(
-		path.dirname(filePath),
-		`.${path.basename(filePath)}.${crypto.randomBytes(8).toString('hex')}.tmp`
-	);
-	try {
-		const fd = fs.openSync(temporary, 'w');
-		try {
-			writeAllBytes(fd, Buffer.from(YAML.stringify(ordered), 'utf-8'));
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		fs.renameSync(temporary, filePath);
-	} catch (exc) {
-		try {
-			fs.unlinkSync(temporary);
-		} catch {
-			// Already renamed or never created.
-		}
-		throw exc;
-	}
+	writeFileAtomic(filePath, YAML.stringify(ordered));
 	clearPromptCache();
 }
 

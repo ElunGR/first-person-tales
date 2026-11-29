@@ -4,12 +4,8 @@ import { LLMError, type CompletionProvider } from './llm';
 import { makeLlmClient } from './llmFactory';
 import { registerOperation, unregisterOperation } from './operations';
 
-export interface ClosableCompletionProvider extends CompletionProvider {
-	aclose(): Promise<void>;
-}
-
 export interface LlmOperationDependencies {
-	makeClient(): Promise<ClosableCompletionProvider>;
+	makeClient(): Promise<CompletionProvider>;
 	register(operationId: string | null): AbortController | null;
 	unregister(operationId: string | null, controller: AbortController | null): void;
 }
@@ -21,7 +17,7 @@ const defaultDependencies: LlmOperationDependencies = {
 };
 
 /**
- * Create, register and always close one LLM client.
+ * Register one cancellable LLM request.
  * Domain-specific route errors remain the route's responsibility.
  */
 export async function runLlmOperation<T>(
@@ -40,6 +36,5 @@ export async function runLlmOperation<T>(
 		throw exc;
 	} finally {
 		dependencies.unregister(operationId, controller);
-		await llm.aclose();
 	}
 }

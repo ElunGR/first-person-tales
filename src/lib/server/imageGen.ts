@@ -17,8 +17,9 @@ import {
 	validateImageBytes
 } from './mediaIo';
 import { imagesDir } from './paths';
-import { ProviderError, selectedModelCapabilities, veniceRequest } from './providerApi';
-import { loadSettings, providerSettings, providerUrl } from './settings';
+import { ProviderError, cachedModelCapabilities, selectedModelCapabilities, veniceRequest } from './providerApi';
+import { loadSettings } from './settings';
+import { VENICE_API_BASE } from './config';
 
 export class ImageGenError extends Error {
 	/** Raised when image generation fails. */
@@ -28,14 +29,8 @@ export class ImageGenError extends Error {
 	}
 }
 
-function apiServer(): string {
-	const settings = loadSettings();
-	return providerUrl(settings.active_provider).replace(/\/+$/, '');
-}
-
 async function imageHeaders(): Promise<Record<string, string>> {
-	const settings = loadSettings();
-	const key = await getApiKey(settings.active_provider);
+	const key = await getApiKey();
 	if (!key.trim()) {
 		throw new ImageGenError('image API key is not configured; open Settings and save the key');
 	}
@@ -128,7 +123,7 @@ async function requestImageViaVenice(
 	if (caps['supports_quality'] === true && typeof defaultQuality === 'string' && qualities.includes(defaultQuality)) {
 		body['quality'] = defaultQuality;
 	}
-	const url = `${apiServer()}/image/generate`;
+	const url = `${VENICE_API_BASE}/image/generate`;
 	let response: Response;
 	try {
 		response = await veniceRequest('POST', url, {
@@ -182,17 +177,19 @@ export async function generateToFile(
 	options: { filename?: string; signal?: AbortSignal } = {}
 ): Promise<string> {
 	const settings = loadSettings();
-	const model = providerSettings(settings).image_model;
+	const model = settings.image_model;
 	if (!model) {
 		throw new ImageGenError('no image model selected; open Settings and choose one');
 	}
-	let capabilities: Record<string, unknown>;
-	try {
-		capabilities = await selectedModelCapabilities(settings, 'image', options.signal);
-	} catch (exc) {
-		if (options.signal?.aborted) throw exc;
-		if (exc instanceof ProviderError) throw new ImageGenError(exc.message);
-		throw new ImageGenError(String((exc as Error)?.message ?? exc));
+	let capabilities = cachedModelCapabilities(settings, 'image');
+	if (Object.keys(capabilities).length === 0) {
+		try {
+			capabilities = await selectedModelCapabilities(settings, 'image', options.signal);
+		} catch (exc) {
+			if (options.signal?.aborted) throw exc;
+			if (exc instanceof ProviderError) throw new ImageGenError(exc.message);
+			throw new ImageGenError(String((exc as Error)?.message ?? exc));
+		}
 	}
 	const { raw, ext } = await requestImageViaVenice(prompt, model, capabilities, options.signal);
 	return saveImageBytes(raw, ext, options.filename);

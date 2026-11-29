@@ -25,9 +25,9 @@ afterEach(() => {
 it('rejects an image from the previous game after import even when message IDs match', async () => {
 	clearModelCapabilitiesForTests();
 	const settings = defaultSettings();
-	settings.providers.venice!.image_model = 'fixture-image-model';
+	settings.image_model = 'fixture-image-model';
 	saveSettings(settings);
-	await setApiKey('venice', 'test-key');
+	await setApiKey('test-key');
 	const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlS8AAAAASUVORK5CYII=', 'base64');
 	const started = deferred();
 	const finish = deferred();
@@ -82,9 +82,9 @@ function deferred() {
 it('keeps a generated pending image through cleanup while its attachment waits for the session lock', async () => {
 	clearModelCapabilitiesForTests();
 	const settings = defaultSettings();
-	settings.providers.venice!.image_model = 'fixture-image-model';
+	settings.image_model = 'fixture-image-model';
 	saveSettings(settings);
-	await setApiKey('venice', 'test-key'); // tests/setup.ts supplies an in-memory store.
+	await setApiKey('test-key'); // tests/setup.ts supplies an in-memory store.
 	const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlS8AAAAASUVORK5CYII=', 'base64');
 	const generationStarted = deferred();
 	const finishGeneration = deferred();

@@ -8,6 +8,7 @@ import {
 	type Message,
 	type SummaryCheckpoint
 } from './models';
+import { isPlainObject } from './guards';
 
 const CURRENT_SESSION_KEYS = [
 	'messages',
@@ -30,10 +31,6 @@ export class SessionFormatError extends Error {
 		super(message);
 		this.name = 'SessionFormatError';
 	}
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Accept only the current top-level shape; historical formats are rejected. */

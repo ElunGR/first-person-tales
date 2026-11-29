@@ -39,7 +39,7 @@
 	<div class="media-viewer-card">
 		<button bind:this={closeButton} class="ghost media-viewer-close" type="button" onclick={onClose}
 			>Close</button>
-		<div id="mediaViewerContent" class="media-viewer-content">
+		<div class="media-viewer-content">
 			{#if open && media}
 				<img src="/images/{encodeURIComponent(media.file)}" alt="Full-size scene" />
 			{/if}

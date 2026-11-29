@@ -108,6 +108,23 @@ expand_world: |
   ## Other Lore — items, organizations, and rules that shape play: what exists, what it costs, and what is forbidden or impossible.
   ## Tone — the mood, genre, and style the narrator should keep throughout.
 
+  # Example (abbreviated; your answer is much richer)
+  ## Premise
+  The Player Character arrives on the last ferry of the season, the town gates are closing, and a guard wants a reason to let them in.
+
+  ## Characters
+  - Guard captain Rusk: tired, suspicious, follows the letter of the law; will not open the gate without a named sponsor.
+  - Mira, the Player Character's old friend: works the harbour office, owes them a favour, and is the only person expecting them.
+
+  ## Locations
+  - The east gate: iron-bound doors, a rain-slick approach, a guard post with a smoking brazier.
+
+  ## Other Lore
+  - Gate law: after dusk, entry requires a sponsor recorded in the harbour ledger; the record is checked at the gate.
+
+  ## Tone
+  - Cold, damp, wary; a town that has closed itself off.
+
 summary_request: |
   You are the story's archivist. Compress the role-play transcript above (including earlier `# Story Summary` block) into a dense branch digest that replaces the full history. Future narration continues from this digest plus the player character sheet.
 

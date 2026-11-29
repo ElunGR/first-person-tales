@@ -34,11 +34,6 @@ export function promptsPath(): string {
 	return path.join(rootDir(), 'prompts.yaml');
 }
 
-export function credentialsPath(): string {
-	// Retained only to migrate and remove credential files created by older releases.
-	return path.join(dataDir(), 'credentials.yaml');
-}
-
 export function localPromptsPath(): string {
 	return path.join(rootDir(), 'prompts.local.yaml');
 }

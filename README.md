@@ -183,8 +183,6 @@ Rebuilding matters: when a build already exists, `npm start` launches it without
 
 **This project is feature-complete and not supported.** There is no roadmap and no support commitment; public issues and pull requests are not answered. It stays online as a readable reference for what a small, transparent, local AI roleplaying client can look like, and maintenance releases are published when a change is actually worth sharing.
 
-**Version 1.4.0 is a belated release:** it publishes work that was finished earlier and left out of 1.3.0 — the Expand idea action, model details in Settings, refreshed narrator defaults and prompts. It is not a new stage of the project.
-
 The author stopped publishing it for two honest reasons: it never found an audience — it is used by its author alone, and public feedback stayed at zero — and it is ideologically complete, so what remains would be polish rather than design. Nothing here is abandoned mid-feature; the code, its tests, and this guide describe a working version.
 
 **About the code:** this project is a proof of concept, and most of the implementation was written with AI assistance. The author is responsible for the prompts, the architecture, the philosophy of the app, manual testing, and the choice of default models — not for treating this codebase as a professional production system. Judge it as a working demonstration of a local, transparent AI roleplaying client.

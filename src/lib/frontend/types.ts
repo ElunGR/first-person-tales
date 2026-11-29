@@ -1,4 +1,6 @@
 /** Shared frontend types mirroring the JSON API payloads. */
+import type { NarratorParameters } from '$lib/narratorParameters';
+export type { NarratorParameters };
 
 export interface Message {
 	id?: string;
@@ -57,20 +59,15 @@ export type KeySource =
 	| 'environment'
 	| 'keychain'
 	| 'absent'
-	| 'legacy_encrypted'
 	| 'storage_unavailable'
 	| 'settings_corrupt';
 
-/** One sampling field sent to the provider exactly as the player typed it. */
-export type NarratorParameterValue = string | number | boolean | string[] | number[];
-export type NarratorParameters = Record<string, NarratorParameterValue>;
-
 export interface SettingsPayload {
-	active_provider: string;
 	narrator_parameters: NarratorParameters;
 	translation_language: import('$lib/translationLanguages').TranslationLanguage;
 	image_style: import('$lib/imageStyles').ImageStyle;
-	providers: Record<string, { text_model?: string; image_model?: string }>;
-	key_configured?: Record<string, boolean>;
-	key_source?: Record<string, KeySource>;
+	text_model: string;
+	image_model: string;
+	key_configured?: boolean;
+	key_source?: KeySource;
 }

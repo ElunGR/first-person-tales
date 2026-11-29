@@ -127,21 +127,6 @@ export function modelInfoFromRow(row: ModelInfoRow): ModelInfo {
 	};
 }
 
-/** Was anything at all reported for this model? */
-export function hasCatalogDetails(info: ModelInfo | null): boolean {
-	if (!info) return false;
-	return (
-		info.inputPrice !== null ||
-		info.outputPrice !== null ||
-		info.cacheInputPrice !== null ||
-		info.generationPrice !== null ||
-		info.upscale2xPrice !== null ||
-		info.privacy !== null ||
-		info.contextTokens !== null ||
-		info.maxCompletionTokens !== null
-	);
-}
-
 function priceParts(info: ModelInfo): string | null {
 	const input = info.inputPrice;
 	const output = info.outputPrice;

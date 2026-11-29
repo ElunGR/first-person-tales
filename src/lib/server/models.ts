@@ -8,10 +8,11 @@ import { z } from 'zod';
 import {
 	MAX_TEXT_INPUT_CHARS
 } from './config';
-import { NarratorParametersInputSchema } from '$lib/narratorParameters';
+import { NarratorParametersInputSchema } from './narratorParametersSchema';
 import { DEFAULT_TRANSLATION_LANGUAGE, TRANSLATION_LANGUAGES } from '$lib/translationLanguages';
 import { IMAGE_STYLES } from '$lib/imageStyles';
 import { MAX_CHARACTER_DESCRIPTION_CHARS, MAX_WORLD_DESCRIPTION_CHARS } from '$lib/descriptions';
+import { MAX_IMAGE_PROMPT_CHARS, MAX_MEDIA_INSTRUCTION_CHARS } from '$lib/limits';
 
 export const MEDIA_KINDS = ['image'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
@@ -50,18 +51,6 @@ export const SummaryCheckpointSchema = z.strictObject({
 });
 export type SummaryCheckpoint = z.infer<typeof SummaryCheckpointSchema>;
 
-export function newCheckpoint(input: {
-	previous_narrator_start: number;
-	branch_message_id: string;
-}): SummaryCheckpoint {
-	return {
-		id: newId(),
-		created_at: '',
-		previous_narrator_start: input.previous_narrator_start,
-		branch_message_id: input.branch_message_id
-	};
-}
-
 export const MediaRecordSchema = z.strictObject({
 	id: z.string().default(newId),
 	message_id: z.string(),
@@ -75,61 +64,48 @@ export type MediaRecord = z.infer<typeof MediaRecordSchema>;
 export const ChatRequestSchema = z.strictObject({
 	content: z.string().max(MAX_TEXT_INPUT_CHARS)
 });
-export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
 export const TextRequestSchema = z.strictObject({
 	text: z.string().max(MAX_TEXT_INPUT_CHARS)
 });
-export type TextRequest = z.infer<typeof TextRequestSchema>;
 
 export const MessageUpdateSchema = z.strictObject({
 	content: z.string().max(MAX_TEXT_INPUT_CHARS),
 	message_id: z.string().nullable().optional()
 });
-export type MessageUpdate = z.infer<typeof MessageUpdateSchema>;
 
 /** Optional stable target used with legacy index routes. */
 export const MessageTargetSchema = z.strictObject({
 	message_id: z.string().nullable().optional()
 });
-export type MessageTarget = z.infer<typeof MessageTargetSchema>;
 
 export const TranslationUpdateSchema = z.strictObject({
 	translation: z.string(),
 	message_id: z.string().nullable().optional()
 });
-export type TranslationUpdate = z.infer<typeof TranslationUpdateSchema>;
 
 export const MediaPrepareRequestSchema = z.strictObject({
 	kind: z.enum(MEDIA_KINDS),
-	instruction: z.string().max(1000).default(''),
+	instruction: z.string().max(MAX_MEDIA_INSTRUCTION_CHARS).default(''),
 	message_id: z.string().nullable().optional()
 });
-export type MediaPrepareRequest = z.infer<typeof MediaPrepareRequestSchema>;
 
 export const MediaGenerateRequestSchema = z.strictObject({
 	kind: z.enum(MEDIA_KINDS),
-	text: z.string().max(10000),
+	text: z.string().max(MAX_IMAGE_PROMPT_CHARS),
 	image_style: z.enum(IMAGE_STYLES).optional(),
 	message_id: z.string().nullable().optional()
 });
-export type MediaGenerateRequest = z.infer<typeof MediaGenerateRequestSchema>;
-
-export const ProviderModelsSchema = z.strictObject({
-	text_model: z.string().optional(),
-	image_model: z.string().optional()
-});
 
 export const SettingsUpdateRequestSchema = z.strictObject({
-	active_provider: z.literal('venice').default('venice'),
 	narrator_parameters: NarratorParametersInputSchema.optional(),
 	translation_language: z.enum(TRANSLATION_LANGUAGES).default(DEFAULT_TRANSLATION_LANGUAGE),
 	image_style: z.enum(IMAGE_STYLES).optional(),
-	providers: z.strictObject({ venice: ProviderModelsSchema.optional() }),
+	text_model: z.string().optional(),
+	image_model: z.string().optional(),
 	api_key: z.string().nullable().optional(),
 	clear_api_key: z.boolean().default(false)
 });
-export type SettingsUpdateRequest = z.infer<typeof SettingsUpdateRequestSchema>;
 
 /** Player text is stored verbatim, so the limit counts exactly what was typed. */
 export const WorldDescriptionSchema = z.string().max(MAX_WORLD_DESCRIPTION_CHARS);

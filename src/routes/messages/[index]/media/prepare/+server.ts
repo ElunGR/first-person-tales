@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { parseBody, parseIndex, validateMessageTarget } from '$lib/server/api';
 import { apiHandler } from '$lib/server/api';
-import { IndexError, ValueError } from '$lib/server/errors';
 import { prepareMediaText } from '$lib/server/game';
 import { HttpError } from '$lib/server/http';
 import { runLlmOperation } from '$lib/server/llmOperation';
@@ -20,18 +19,12 @@ export const POST = apiHandler(async ({ params, request }) => {
 	});
 	const text = await runLlmOperation(request, (llm, signal) =>
 		sessionLock.runExclusive(() => {
-			try {
-				validateMessageTarget(getSession(), index, body.message_id);
-				return prepareMediaText(getSession(), index, body.kind, {
-					instruction: body.instruction,
-					llm,
-					signal
-				});
-			} catch (exc) {
-				if (exc instanceof IndexError) throw new HttpError(404, 'message not found');
-				if (exc instanceof ValueError) throw new HttpError(400, exc.message);
-				throw exc;
-			}
+			validateMessageTarget(getSession(), index, body.message_id);
+			return prepareMediaText(getSession(), index, body.kind, {
+				instruction: body.instruction,
+				llm,
+				signal
+			});
 		})
 	);
 	return json({ text });

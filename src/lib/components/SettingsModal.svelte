@@ -93,11 +93,10 @@
 			apiKey = '';
 			return;
 		}
-		const cfg = settings.providers['venice'] || {};
 		parameterRows = rowsFromParameters(settings.narrator_parameters);
 		translationLanguage = settings.translation_language;
-		textModel = cfg.text_model || '';
-		imageModel = cfg.image_model || '';
+		textModel = settings.text_model || '';
+		imageModel = settings.image_model || '';
 		imageStyle = settings.image_style ?? DEFAULT_IMAGE_STYLE;
 		apiKey = '';
 	});
@@ -118,14 +117,13 @@
 	const textOptions = $derived(modelOptions(catalogs.text, textModel));
 	const imageOptions = $derived(modelOptions(catalogs.image, imageModel));
 
-	const keySource = $derived(settings?.key_source?.['venice'] || 'absent');
+	const keySource = $derived(settings?.key_source || 'absent');
 	const keyFromEnvironment = $derived(keySource === 'environment');
 	const keyMessage = $derived(
 		{
 			environment: 'Using read-only VENICE_API_KEY from the environment',
 			keychain: 'Key saved in the system credential manager',
 			absent: 'Key not saved',
-			legacy_encrypted: 'Older encrypted key detected — enter the API key again',
 			storage_unavailable: 'System credential manager is unavailable',
 			settings_corrupt: 'settings.json is corrupt and was moved to quarantine'
 		}[keySource] || 'Key status unknown'
@@ -234,7 +232,6 @@
 				<div class="settings-grid">
 					<label>Provider<input value="Venice.ai" readonly /></label>
 					<label>API key<input
-							id="settingsApiKey"
 							data-modal-autofocus
 							type="password"
 							autocomplete="off"

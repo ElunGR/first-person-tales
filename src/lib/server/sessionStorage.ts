@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { backupsDir, dataDir, imagesDir } from './paths';
 import { utcStamp } from './time';
-import { pendingMediaFiles, writeAllBytes } from './mediaIo';
+import { pendingMediaFiles } from './mediaIo';
+import { writeFileAtomic } from './fsAtomic';
 
 const BACKUP_KEEP = 5;
 const BACKUP_RE = /^session\..*\.json$/;
@@ -25,24 +26,10 @@ export function ensureSessionDirectories(): void {
 
 /** Write a UTF-8 payload through a same-directory temporary file. */
 export function writeSessionFileAtomic(target: string, payload: string): void {
-	const tmpName = path.join(path.dirname(target), `session.${crypto.randomBytes(8).toString('hex')}.tmp`);
-	try {
-		const fd = fs.openSync(tmpName, 'w');
-		try {
-			writeAllBytes(fd, Buffer.from(payload, 'utf-8'));
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		fs.renameSync(tmpName, target);
-	} catch (err) {
-		try {
-			fs.unlinkSync(tmpName);
-		} catch {
-			// Already renamed or never created.
-		}
-		throw err;
-	}
+	writeFileAtomic(target, payload, {
+		tempName: (directory) =>
+			path.join(directory, `session.${crypto.randomBytes(8).toString('hex')}.tmp`)
+	});
 }
 
 /** Recreate the memoized directories after an external deletion. */

@@ -78,7 +78,7 @@
 	<div bind:this={card} class="modal-card {cardClass}">
 		<header class="modal-head">
 			<div>
-				<h2 id="{id}-title">{title}</h2>
+				<h2>{title}</h2>
 				{#if subtitle}<p class="modal-subtitle">{subtitle}</p>{/if}
 			</div>
 			<button bind:this={closeButton} class="ghost" type="button" onclick={onClose}>Close</button>

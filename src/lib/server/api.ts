@@ -1,6 +1,7 @@
 /** Shared helpers for API route handlers. */
 import { type RequestHandler } from '@sveltejs/kit';
 import type { z } from 'zod';
+import { AppError } from './errors';
 import { HttpError, jsonError } from './http';
 import type { StateResponse } from './models';
 import { getSession, recoveryMessage, type Session } from './session';
@@ -20,9 +21,22 @@ export function apiHandler<
 			if (exc instanceof HttpError) {
 				return jsonError(exc.status, exc.detail);
 			}
+			if (exc instanceof AppError) {
+				return jsonError(exc.status, exc.message);
+			}
 			throw exc;
 		}
 	};
+}
+
+/** Turn zod issues into one readable line instead of a JSON array in a toast. */
+function formatValidationIssues(issues: z.ZodIssue[]): string {
+	return issues
+		.map((issue) => {
+			const path = issue.path.length > 0 ? issue.path.join('.') : 'body';
+			return `${path}: ${issue.message}`;
+		})
+		.join('; ');
 }
 
 /** Parse and validate a JSON body; mirrors FastAPI's 422 behavior. */
@@ -35,7 +49,7 @@ export async function parseBody<T extends z.ZodTypeAny>(request: Request, schema
 	}
 	const result = schema.safeParse(raw);
 	if (!result.success) {
-		throw new HttpError(422, result.error.issues);
+		throw new HttpError(422, formatValidationIssues(result.error.issues));
 	}
 	return result.data;
 }
@@ -56,7 +70,7 @@ export async function parseOptionalBody<T extends z.ZodTypeAny>(
 	if (raw === null) return null;
 	const result = schema.safeParse(raw);
 	if (!result.success) {
-		throw new HttpError(422, result.error.issues);
+		throw new HttpError(422, formatValidationIssues(result.error.issues));
 	}
 	return result.data;
 }

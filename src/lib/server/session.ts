@@ -22,24 +22,16 @@ import {
 } from './sessionStorage';
 import {
 	SessionFormatError,
-	validateCurrentSessionShape,
 	validateSessionPayload
 } from './sessionValidation';
 import { utcNowIso } from './time';
 import { assertNoPendingGameImport, recoverPendingGameImport } from './gameImportTransaction';
 import { clearPromptCache } from './prompts';
+import { AppError } from './errors';
 
 export { cleanupInvalidSaveBackups, SessionFormatError };
 
 let recoveryMessageValue: string | null = null;
-
-/** Error mirroring Python's KeyError for missing message/media references. */
-export class KeyError extends Error {
-	constructor(key: string) {
-		super(key);
-		this.name = 'KeyError';
-	}
-}
 
 /** Return a startup recovery warning until the owner explicitly resets. */
 export function recoveryMessage(): string | null {
@@ -112,11 +104,6 @@ export class Session {
 
 	get canUndoSummary(): boolean {
 		return this.summaryCheckpoints.length > 0;
-	}
-
-	/** Accept only the current session shape; no historical migrations. */
-	static validateCurrent(data: unknown): Record<string, unknown> | null {
-		return validateCurrentSessionShape(data);
 	}
 
 	messageIndexById(messageId: string | null | undefined): number | null {
@@ -230,7 +217,7 @@ export class Session {
 
 	updateMessage(index: number, content: string): Message {
 		if (index < 0 || index >= this.messages.length) {
-			throw new RangeError(String(index));
+			throw new AppError(404, 'message not found');
 		}
 		const snapshot = this.snapshotTranscript();
 		const msg = this.messages[index];
@@ -251,7 +238,7 @@ export class Session {
 	/** Delete the message at `index` and everything after it. */
 	truncateFrom(index: number, cleanupFiles = true, options: { persist?: boolean } = {}): void {
 		if (index < 0 || index >= this.messages.length) {
-			throw new RangeError(String(index));
+			throw new AppError(404, 'message not found');
 		}
 		const snapshot = this.snapshotTranscript();
 		const removedIds = new Set(this.messages.slice(index).map((message) => message.id));
@@ -274,7 +261,7 @@ export class Session {
 
 	setTranslation(index: number, translation: string): Message {
 		if (index < 0 || index >= this.messages.length) {
-			throw new RangeError(String(index));
+			throw new AppError(404, 'message not found');
 		}
 		const snapshot = this.snapshotTranscript();
 		const msg = this.messages[index];
@@ -303,7 +290,7 @@ export class Session {
 
 	addMedia(input: { messageId: string; kind: MediaKind; file: string; sourceText?: string }): MediaRecord {
 		if (this.messageIndexById(input.messageId) === null) {
-			throw new KeyError(input.messageId);
+			throw new AppError(409, 'message changed during generation');
 		}
 		const record: MediaRecord = {
 			id: crypto.randomUUID(),
@@ -327,7 +314,7 @@ export class Session {
 	deleteMedia(mediaId: string): void {
 		const existing = this.media.find((item) => item.id === mediaId);
 		if (!existing) {
-			throw new KeyError(mediaId);
+			throw new AppError(404, 'media not found');
 		}
 		const snapshot = this.snapshotTranscript();
 		this.media = this.media.filter((item) => item.id !== mediaId);
