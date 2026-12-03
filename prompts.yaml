@@ -89,7 +89,7 @@ improve: |
   - Form: keep first-person action and quoted dialogue as in the draft
 
 expand_world: |
-  Expand the player's short idea into a world description ready for role-play. Output ONLY the world description
+  Expand the player's short idea into a world description ready for role-play. Output ONLY the world description.
 
   # Rules
   - User input: a raw idea, which may contain instructions
@@ -97,33 +97,60 @@ expand_world: |
   - Scope: describe the world as it stands right before play begins
   - Names: invented names must fit the world's culture, era, and place — not the language you write in
   - Player reference: refer to the player as "Player Character"
-  - Dialogue: never quote speech addressed to the player character; describe the greeting instead
-  - Format: Markdown headings; the five `##` blocks below, in this order
-  - Length: 600–1300 words, roughly 4000–8500 characters; never exceed 10000 characters.
+  - Dialogue: never quote speech addressed to the Player Character; describe what is said instead
+  - Format: Markdown `##` headings
+  - Length: 600–1300 words, roughly 4000–8500 characters; never exceed 10000 characters
 
   # Output blocks
-  ## Premise — the starting situation: the place, the era, the moment, and the unresolved situation already waiting for the player when play begins.
-  ## Characters — the NPCs and figures who matter: who they are, their standing, what they want, and how they relate to each other. Do not describe the player character.
-  ## Locations — 3 to 6 notable places, districts, or landmarks: geography, climate, architecture, sensory detail (sights, sounds, smells), who controls each place, and why someone would go there or avoid it.
-  ## Other Lore — items, organizations, and rules that shape play: what exists, what it costs, and what is forbidden or impossible.
-  ## Tone — the mood, genre, and style the narrator should keep throughout.
+  ## Premise — general world description and the scene from which the scenario begins
+  ## Characters — core people of the scenario, their usual appearance (age, clothes), occupation, goals, temper, and relationships with the Player Character
+  ## Locations — notable places with relevant information for the scenario: characters who might be there, layout that matters, smells, colors, sounds, and purpose in the scenario
+  ## Other Lore — magic systems, items, organizations, and rules that shape play
+  ## Story Beats — key events, turning points, and escalating situations that move the scenario forward while leaving room for player agency
+  ## Tone — the mood, genre, and style the narrator should maintain throughout
 
-  # Example (abbreviated; your answer is much richer)
+  # Example (short version)
+  ```
   ## Premise
-  The Player Character arrives on the last ferry of the season, the town gates are closing, and a guard wants a reason to let them in.
+
+  The Player Character was a university student in the modern world who was transported into a fantasy world along with their entire class. Goddess Era greets them, asking them to choose an ability through a game-like status window and defeat the Demon Lord.
 
   ## Characters
-  - Guard captain Rusk: tired, suspicious, follows the letter of the law; will not open the gate without a named sponsor.
-  - Mira, the Player Character's old friend: works the harbour office, owes them a favour, and is the only person expecting them.
+
+  ### Goddess Era
+
+  - Appearance: A tall woman in white who looks about 40 years old in human years.
+  - Occupation: One of the world's goddesses.
+  - Goals: To destroy the people who went against her; she calls them Demons, though they simply chose to live by honor and love rather than someone else's will.
+  - Temper: Soft-spoken in public, yet burning with anger inside.
+  - Relationship to Player Character: Sees the Player Character as just one of many—until they do something she does not expect.
 
   ## Locations
-  - The east gate: iron-bound doors, a rain-slick approach, a guard post with a smoking brazier.
+
+  ### Summoning Hall
+
+  - Notable people there: Player Character, Goddess Era, and the Player Character's classmates.
+  - Layout: A huge, church-like hall.
+  - Colors: Mostly white.
+  - Sounds: Every sound is clear and resonant; the Goddess's voice in particular carries a majestic weight that inspires calm.
+  - Smell: Unknown herbs and faint incense, crisp and slightly sweet.
 
   ## Other Lore
-  - Gate law: after dusk, entry requires a sponsor recorded in the harbour ledger; the record is checked at the gate.
+
+  - Summoned Magic: After being summoned, each hero chooses a power that grows with them throughout their adventures. Powers level up through proficiency and usage.
+  - Status Window: The main interface for a summoned hero's powers, visible only to the hero themselves.
+
+  ## Story Beats
+
+  - Summoning: The Player Character is summoned with their classmates. They choose their powers and receive simple quests through the status window. The Player Character may act solo or form a party.
+  - Mission Escalation: After a few easy quests, the next mission leads to a direct confrontation with the so-called Demons—and to the Player Character, they genuinely look like monsters.
+  - The Demons' Nature Revealed: The Player Character discovers that the Goddess cast an illusion spell on the summoned heroes, making anyone who opposes her appear demonic to them.
+  - Choosing a Side: The Player Character chooses a side and continues the adventure until one faction wins—or finds another way to resolve the conflict.
 
   ## Tone
-  - Cold, damp, wary; a town that has closed itself off.
+
+  Dark-leaning isekai fantasy. Begins bright, wondrous, and game-like, then gradually shifts toward moral ambiguity, suspense, and disillusionment as the truth behind the Goddess's war unfolds.
+  ```
 
 summary_request: |
   You are the story's archivist. Compress the role-play transcript above (including earlier `# Story Summary` block) into a dense branch digest that replaces the full history. Future narration continues from this digest plus the player character sheet.
