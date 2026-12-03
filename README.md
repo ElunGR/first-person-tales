@@ -2,6 +2,10 @@
 
 A local, single-player AI roleplaying game powered by [Venice.ai](https://venice.ai/). You write what your character says and does; the narrator continues the story. History stays visible and editable, saves stay on your machine, and every AI request is triggered explicitly by you.
 
+https://github.com/user-attachments/assets/ffa6d899-64c5-498a-baee-725c57dade1e
+
+*70 seconds, recorded in real time: first launch, the stored key, `[OOC: …]`, the narrator's reply, and image generation. [Direct link](assets/demo.mp4) if the player does not load.*
+
 ![First Person Tales start screen](assets/screenshot-main.webp)
 
 ## Requirements
