@@ -4,9 +4,7 @@ A local, single-player AI roleplaying game powered by [Venice.ai](https://venice
 
 https://github.com/user-attachments/assets/ffa6d899-64c5-498a-baee-725c57dade1e
 
-*70 seconds, recorded in real time: first launch, the stored key, `[OOC: …]`, the narrator's reply, and image generation. [Direct link](assets/demo.mp4) if the player does not load.*
-
-![First Person Tales start screen](assets/screenshot-main.webp)
+*70 seconds, recorded in real time: first launch, the stored key, `[OOC: …]`, the narrator's reply, and image generation.*
 
 ## Requirements
 
