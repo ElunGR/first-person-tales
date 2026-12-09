@@ -1,136 +1,123 @@
 # First Person Tales
 
-A local, single-player AI roleplaying game powered by [Venice.ai](https://venice.ai/). You write what your character says and does; the narrator continues the story. History stays visible and editable, saves stay on your machine, and every AI request is triggered explicitly by you.
+A local, single-player AI roleplaying game powered by [Venice.ai](https://venice.ai/). You write what your character says and does; the narrator continues the story. History is editable, saves stay on your machine, and every AI request is triggered explicitly by you.
 
-https://github.com/user-attachments/assets/ffa6d899-64c5-498a-baee-725c57dade1e
+https://github.com/user-attachments/assets/3d94649e-ebc3-465b-87ad-4287ac984321
 
-*70 seconds, recorded in real time: first launch, the stored key, `[OOC: …]`, the narrator's reply, and image generation.*
+*65 seconds in real time: setting up the world, an `[OOC: …]` prompt, the narrator's reply, and image generation.*
 
-## Requirements
+## Getting Started
 
-- **Node.js 20+** — [nodejs.org](https://nodejs.org/).
-- A **[Venice API key](https://venice.ai/settings/api)** with API credits (billed separately from a Venice chat subscription).
-- Tested on Windows; macOS and Linux work via native keychains (or via `VENICE_API_KEY` on headless/WSL setups).
+Requires a **[Venice API key](https://venice.ai/settings/api)** with API credits.
 
-## Quick start
+### Option 1: Windows Build (Portable)
 
-### 1. Install and launch
+1. Download `FirstPersonTales-<version>-win-x64.zip` from [Releases](https://github.com/ElunGR/first-person-tales/releases/latest).
+2. Extract to any writable folder (e.g., `Documents\FirstPersonTales`).
+3. Run `FirstPersonTales.exe`. (Unsigned build: if SmartScreen warns, choose **More info → Run anyway**.)
 
-```powershell
+Runs without Node.js or npm. All data, settings, and the encrypted API key (`data/key.bin`) stay inside this folder — delete the folder and the game, including the key, is gone.
+
+Avoid OneDrive, Dropbox, and Google Drive folders: syncing can lock files while the game writes them.
+
+### Option 2: From Source
+
+Requires **Node.js 20+**.
+
+```bash
 npm install
 npm start
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The first run builds the app; press `Ctrl+C` in the terminal to stop.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The first run builds the app, which takes a few seconds. Press `Ctrl+C` in the terminal to stop.
 
-### 2. Connect Venice
+- **API key storage:** Saved in the OS keychain, entered once in Settings.
+- **Headless / fallback:** If no OS keychain is available, pass `VENICE_API_KEY` as an environment variable before running `npm start`.
 
-1. Open **Settings**, paste your API key, and click **Refresh models**.
-2. Pick a narrator model and an image model (defaults: `glm-5-3-flash-uncensored` and `krea-2-turbo`), then click **Save**.
+## Setup
 
-The key is stored in your system credential manager. After refreshing, each model picker displays Venice's pricing, privacy mode, and limits on hover.
+1. Open **Settings**, paste your Venice API key, and click **Refresh models**.
+2. Choose a narrator model and an image model (defaults: `glm-5-3-flash-uncensored` and `krea-2-turbo`).
+3. Click **Save**.
 
 <details>
-<summary>See Settings</summary>
+<summary>Settings screenshot</summary>
 
 ![Settings: Venice connection, narrator parameters, and models](assets/screenshot-settings.webp)
 
 </details>
 
-### 3. Begin a story
+## Playing
 
-Play as the included character **Rowan**, or write your own in **Character**. **World** is optional — leave it empty, write a setting, or enter a short seed and click **Expand idea** to generate a setting guide.
+Play as the included character **Rowan** or write your own in **Character**. **World** is optional — leave it blank, write a setting, or enter a short idea and click **Expand idea**.
 
-Write an opening action and click **Send**:
-
-```text
-I wake beside a dying campfire at the edge of an unfamiliar forest.
-I check my satchel and listen for movement between the trees.
-```
-
-Use `[OOC: ...]` for out-of-character instructions to the narrator:
+Write an action and click **Send**, or use `[OOC: ...]` for out-of-character instructions:
 
 ```text
 [OOC: Let's imagine that our character Rowan isekai'd into a sci-fi world as a crew member aboard a spaceship.]
 ```
 
-If **World** is already filled in, you can simply send `[OOC: start the scenario]`.
-
 ![Rowan wakes aboard the CSS Meridian after an OOC instruction](assets/screenshot-narration.webp)
 
-## Playing
+### Controls
 
-| Control | What it does |
+| Control | Action |
 | --- | --- |
-| **Send / Stop** | Continue the story or cancel an in-progress request. |
+| **Send / Stop** | Continue the story or cancel an active request. |
 | **Improve** | Rewrite your draft before sending. |
-| **Edit / Resend / Regenerate** | Modify a turn or generate a new branch (replaces everything after that point). |
-| **Translate** | Translate a narrator message into the language set in Settings. |
-| **Summarize context / Undo summary** | Manually condense what is sent to the AI without altering your visible history. |
-| **Export / Import** | Save or restore history, character, and world as JSON (Markdown export is read-only). |
-| **New game** | Clears the current story and its images. |
+| **Edit / Resend / Regenerate** | Edit a turn or branch from it (replaces subsequent turns). |
+| **Translate** | Translate a narrator message into your chosen language. |
+| **Summarize context / Undo** | Condense context sent to the AI without changing visible history. |
+| **Image** | Generate a scene illustration for any narrator message (12 styles in Settings). |
+| **Export / Import** | Save or restore story, character, and world as JSON (Markdown export is read-only). |
+| **New game** | Clear the current story and its images. |
 
-> **No hidden requests:** There are no automatic summaries, background jobs, or silent retries. Every AI action is initiated by you and may consume Venice API credits.
-
-### Character, world, and scenes
-
-- **Character & World** are saved in `prompts.local.yaml` (up to 10,000 and 30,000 characters respectively) and sent with narrator, summary, and image-prompt requests.
-- **Illustrating a scene:** Click **Image** on any narrator message, describe the moment, review/edit the generated prompt, and confirm. You can pick from 12 visual styles in **Settings → Media → Image style** (default: **None**).
+> **Manual by design:** every AI call is triggered by you.
 
 ![A generated spaceship scene attached to a narrator message](assets/screenshot-image-generation.webp)
 
-## Narrator parameters
+## Narrator Parameters
 
-**Settings → Narrator parameters** sends custom sampling fields directly to Venice as written (numbers, booleans, arrays, or strings).
+Configured in **Settings → Narrator parameters** and sent directly to Venice:
 
-| Parameter | Default | Purpose |
+| Parameter | Default | Description |
 | --- | --- | --- |
-| `temperature` | `1` | Controls randomness (higher = more varied, lower = more predictable). |
+| `temperature` | `1` | Randomness (higher = more varied). |
 | `top_p` | `0.95` | Nucleus sampling threshold. |
-| `max_completion_tokens` | `8000` | Total output budget per reply, including reasoning tokens. |
+| `max_completion_tokens` | `8000` | Output token limit per reply (includes reasoning tokens). |
 
-You can add any model-supported parameter (e.g. `presence_penalty`, `frequency_penalty`) via **Add parameter**. The app does not validate custom parameters against specific models.
+Additional model-supported parameters (e.g., `presence_penalty`, `frequency_penalty`) can be added via **Add parameter**.
 
-## Saves and privacy
+## Data & Privacy
 
-| Location | Contents |
-| --- | --- |
-| `data/` | Active story, settings, generated images, and pre-import backups. |
-| `prompts.local.yaml` | Character and world descriptions. |
-| System credential manager | Venice API key (or set `VENICE_API_KEY` env var to override). |
-
-- **JSON saves** include history, translations, summary state, character, and world — never images, settings, or API keys.
-- **Importing** creates a text-only backup in `data/backups/` first, then replaces the active game and deletes its images. For a full backup (including images), copy `data/` and `prompts.local.yaml` while the app is stopped.
-- **Local only:** Do not expose the server to your local network or the internet.
+- `data/` — active story, settings, generated images, backups, and logs.
+- `prompts.local.yaml` — character (up to 10,000 chars) and world (up to 30,000 chars).
+- **JSON exports** contain text only (no images, settings, or API keys). Importing automatically creates a text backup in `data/backups/`.
+- **Clearing data:** Use **Settings → Game data** to clear caches, reset the game, or forget the saved key.
+- **Local only:** Do not expose the local server to a network.
 
 ## Updating
 
-Stop the app, back up `data/` and `prompts.local.yaml`, update the source files, and rebuild:
-
-```powershell
-npm install
-npm run build
-npm start
-```
+- **Windows build:** Extract the new zip over the existing folder (`data/` and `prompts.local.yaml` are preserved).
+- **From source:** Pull the latest changes, then run `npm install && npm run build && npm start`.
 
 ## Troubleshooting
 
-- **HTTP 401 / 402 or no models:** Check your API key, API access, and Venice credit balance, then click **Refresh models**.
-- **Replies cut off early:** Increase `max_completion_tokens` in **Settings → Narrator parameters** (reasoning tokens count toward this limit).
-- **Cannot save API key (Linux/WSL):** Ensure a Secret Service keychain (GNOME Keyring / KDE Wallet) is unlocked, or set the `VENICE_API_KEY` environment variable.
+- **HTTP 401 / 402 or empty model list:** Check your Venice API key and credit balance, then click **Refresh models**.
+- **Replies cut off early:** Increase `max_completion_tokens` in **Settings → Narrator parameters**.
+- **Cannot save API key:** Ensure the game folder is writable (Windows build), or that your OS keychain is unlocked (from source).
+- **Moved `data/key.bin` to another PC:** Re-enter the API key in Settings (keys are bound to the Windows user account).
 
-## Project status
+## Development
 
-Feature-complete and maintained at a low pace. Issues and pull requests are not actively monitored. The codebase was built with heavy AI assistance; the author is responsible for the architecture, prompts, design philosophy, and testing.
-
-## For developers
-
-Run `npm run dev` for live reload at [http://127.0.0.1:5173](http://127.0.0.1:5173).
-
-```powershell
-npm test      # Uses provider stubs and in-memory credentials (no paid API calls)
-npm run check # Svelte & TypeScript checks
-npm run build # Production build used by npm start
+```bash
+npm run dev            # dev server with HMR (http://127.0.0.1:5173)
+npm start              # production server (http://127.0.0.1:3000)
+npm test               # run tests (mocked providers, no API calls)
+npm run check          # Svelte & TypeScript checks
+npm run build          # production build
+npm run start:electron # run desktop shell from source
+npm run dist:win       # build portable Windows zip in release/
 ```
 
 Built with SvelteKit, Svelte 5, TypeScript, and the Venice API. See [PHILOSOPHY.md](PHILOSOPHY.md) for design principles.

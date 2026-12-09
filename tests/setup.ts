@@ -2,15 +2,10 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { setCredentialStoreForTests } from '../src/lib/server/keyring';
 
-// Block the native boundary even if a test forgets its override or resets it.
-// Do not import the real module: tests must never open the player's keychain.
-vi.mock('@napi-rs/keyring', () => ({
-	AsyncEntry: class {
-		constructor() {
-			throw new Error('Native credential storage is forbidden in automated tests');
-		}
-	}
-}));
+// The source-mode keyring is enabled by the dev launchers only. Tests never set
+// the flag, and every test also gets an in-memory store below, so a forgotten
+// override cannot reach the real keychain.
+const sourceKeyring = 'RPG_SOURCE_KEYRING';
 
 beforeEach(() => {
 	const passwords = new Map<string, string>();
@@ -21,6 +16,8 @@ beforeEach(() => {
 	});
 	// A developer's environment key must not leak into mocked provider requests.
 	vi.stubEnv('VENICE_API_KEY', '');
+	// Keep the dev-only OS keyring off even if the shell exported the flag.
+	vi.stubEnv(sourceKeyring, '');
 });
 
 afterEach(() => {

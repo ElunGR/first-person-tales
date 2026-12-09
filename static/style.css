@@ -549,6 +549,9 @@ button:focus-visible {
   background: rgba(36, 41, 54, 0.72);
 }
 .settings-section h3 { margin: 0 0 12px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.settings-section .data-path { margin: 0 0 10px; word-break: break-all; }
+.settings-section .data-actions { flex-wrap: wrap; margin-bottom: 10px; }
+.key-forget { align-self: flex-start; margin-top: 2px; }
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

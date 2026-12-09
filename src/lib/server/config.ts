@@ -13,6 +13,9 @@ export function rootDir(): string {
 /** Public application identity; never includes player, device, or account data. */
 export const APPLICATION_USER_AGENT: string = `${packageInfo.name}/${packageInfo.version}`;
 
+/** Version shown in the desktop window and the release link. */
+export const APPLICATION_VERSION: string = packageInfo.version;
+
 // Defaults used by persistent narrator settings and low-level compatibility.
 export const VENICE_API_BASE: string = 'https://api.venice.ai/api/v1';
 export const DEFAULT_API_SERVER: string = VENICE_API_BASE;

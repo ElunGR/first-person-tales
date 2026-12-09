@@ -60,7 +60,28 @@ export type KeySource =
 	| 'keychain'
 	| 'absent'
 	| 'storage_unavailable'
+	| 'key_unreadable'
 	| 'settings_corrupt';
+
+/** What the desktop shell reports about the game folder (GET /desktop). */
+export interface DesktopInfo {
+	desktop: boolean;
+	version: string;
+	root_dir: string;
+	data_dir: string;
+}
+
+export interface DataClearFailure {
+	path: string;
+	error: string;
+}
+
+export interface DataClearResult {
+	removed: string[];
+	failed: DataClearFailure[];
+}
+
+export type KeyStorage = 'file' | 'credential_manager' | 'environment' | null;
 
 export interface SettingsPayload {
 	narrator_parameters: NarratorParameters;
@@ -70,4 +91,5 @@ export interface SettingsPayload {
 	image_model: string;
 	key_configured?: boolean;
 	key_source?: KeySource;
+	key_storage?: KeyStorage;
 }

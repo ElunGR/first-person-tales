@@ -1,6 +1,11 @@
 <script lang="ts">
 	import ModalFrame from './ModalFrame.svelte';
-	import type { ModelCatalogs, NarratorParameters, SettingsPayload } from '$lib/frontend/types';
+	import type {
+		DesktopInfo,
+		ModelCatalogs,
+		NarratorParameters,
+		SettingsPayload
+	} from '$lib/frontend/types';
 	import { DEFAULT_IMAGE_STYLE, IMAGE_STYLES, IMAGE_STYLE_LABELS, type ImageStyle } from '$lib/imageStyles';
 	import {
 		DEFAULT_TRANSLATION_LANGUAGE,
@@ -35,9 +40,13 @@
 		catalogs,
 		modelStatus,
 		busy,
+		desktop,
 		onClose,
 		onSave,
-		onRefreshModels
+		onRefreshModels,
+		onForgetKey,
+		onOpenDataFolder,
+		onClearData
 	}: {
 		open: boolean;
 		settings: SettingsPayload | null;
@@ -46,9 +55,14 @@
 		catalogs: ModelCatalogs;
 		modelStatus: string;
 		busy: boolean;
+		/** Null in a browser build: desktop-only actions are then hidden. */
+		desktop: DesktopInfo | null;
 		onClose: () => void;
 		onSave: (payload: SettingsFormValues) => void;
 		onRefreshModels: (payload: SettingsFormValues) => void;
+		onForgetKey: () => void;
+		onOpenDataFolder: () => void;
+		onClearData: (mode: 'service' | 'game') => void;
 	} = $props();
 
 	interface ParameterRow {
@@ -118,16 +132,26 @@
 	const imageOptions = $derived(modelOptions(catalogs.image, imageModel));
 
 	const keySource = $derived(settings?.key_source || 'absent');
+	const keyStorage = $derived(settings?.key_storage ?? null);
 	const keyFromEnvironment = $derived(keySource === 'environment');
-	const keyMessage = $derived(
-		{
-			environment: 'Using read-only VENICE_API_KEY from the environment',
-			keychain: 'Key saved in the system credential manager',
-			absent: 'Key not saved',
-			storage_unavailable: 'System credential manager is unavailable',
-			settings_corrupt: 'settings.json is corrupt and was moved to quarantine'
-		}[keySource] || 'Key status unknown'
-	);
+	const keyMessage = $derived.by(() => {
+		if (keySource === 'environment') return 'Using read-only VENICE_API_KEY from the environment';
+		if (keySource === 'keychain') {
+			return keyStorage === 'file'
+				? 'Key saved in data/key.bin, encrypted by the system'
+				: 'Key saved in the system credential manager';
+		}
+		return (
+			{
+				absent: 'Key not saved',
+				storage_unavailable:
+					'Key storage is unavailable here; set VENICE_API_KEY or use the desktop app',
+				key_unreadable:
+					'The saved key was encrypted on another computer or Windows account — enter it again',
+				settings_corrupt: 'settings.json is corrupt and was moved to quarantine'
+			}[keySource] || 'Key status unknown'
+		);
+	});
 
 	function countLabel(values: string[] | undefined, one: string, many: string): string {
 		if (!values?.length) return '';
@@ -242,7 +266,12 @@
 							class="field-note field-note-below"
 							class:ok={keySource === 'environment' || keySource === 'keychain'}
 							class:warning={keySource !== 'environment' && keySource !== 'keychain'}
-							role="status">{keyMessage}</span></label>
+							role="status">{keyMessage}</span>
+						{#if keySource === 'keychain' && !keyFromEnvironment}
+							<button class="ghost key-forget" type="button" disabled={busy} onclick={onForgetKey}
+								>Forget key</button
+							>
+						{/if}</label>
 				</div>
 				<div class="row">
 					<button class="ghost" type="button" disabled={busy} onclick={() => onRefreshModels(formValues())}
@@ -346,6 +375,30 @@
 								: `Appends "Style: ${imageStyle}" to the image prompt`}</span></label>
 				</div>
 			</section>
+			{#if desktop?.desktop}
+				<section class="settings-section">
+					<h3>Game data</h3>
+					<p class="field-note data-path">Game folder: {desktop.data_dir}</p>
+					<div class="row data-actions">
+						<button class="ghost" type="button" disabled={busy} onclick={onOpenDataFolder}
+							>Open game data</button
+						>
+						<button class="ghost" type="button" disabled={busy} onclick={() => onClearData('service')}
+							>Clear service files</button
+						>
+						<button class="danger" type="button" disabled={busy} onclick={() => onClearData('game')}
+							>Clear all game data</button
+						>
+					</div>
+					<p class="field-note">
+						Version {desktop.version} · <a
+							href="https://github.com/ElunGR/first-person-tales/releases"
+							target="_blank"
+							rel="noreferrer">Releases</a
+						>
+					</p>
+				</section>
+			{/if}
 		{/if}
 	{/snippet}
 	{#snippet footer()}

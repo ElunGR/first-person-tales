@@ -1,0 +1,42 @@
+# Portable Windows build: unpack the zip into a folder and run FirstPersonTales.exe.
+# No installer and no code signing; see docs/desktop-v2.md (sections 8 and 16).
+appId: io.github.elungr.firstpersontales
+productName: FirstPersonTales
+copyright: Copyright © 2026 ElunGR
+
+directories:
+  output: release
+  buildResources: build-resources
+
+# The main process is CommonJS and loads build/handler.js with a dynamic import.
+# Keeping the app as plain files avoids the "ESM inside asar" class of problems
+# and needs no asarUnpack (docs/desktop-v2.md, 21.1).
+asar: false
+
+files:
+  - electron/**/*
+  - build/**/*
+  - package.json
+
+extraFiles:
+  - from: prompts.yaml
+    to: prompts.yaml
+  - from: LICENSE
+    to: LICENSE
+
+# Only the two languages the interface uses; the rest are Chromium locales.
+electronLanguages:
+  - en-US
+  - ru
+
+npmRebuild: false
+compression: normal
+
+win:
+  target:
+    - target: zip
+      arch:
+        - x64
+  executableName: FirstPersonTales
+  icon: build-resources/icon.ico
+  artifactName: FirstPersonTales-${version}-win-${arch}.${ext}

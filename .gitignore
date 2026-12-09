@@ -20,6 +20,9 @@ prompts.local.yaml
 # Logs
 *.log
 
+# Desktop build output
+release/
+
 # Editor / OS
 .vscode/
 .idea/

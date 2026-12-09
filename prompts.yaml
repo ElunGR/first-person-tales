@@ -56,6 +56,7 @@ world: |
 player_character_description: |
   - Name: Rowan
   - Age: 24
+  - Gender: male
   - Appearance: Practical travel-worn clothes, a weathered satchel, and observant eyes.
   - Background: An ordinary traveler standing at the beginning of an unfamiliar journey.
   - Personality: Curious, cautious, and quietly determined.

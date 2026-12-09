@@ -94,9 +94,13 @@
 	catalogs={game.modelCatalogs}
 	modelStatus={game.modelStatus}
 	busy={game.busy}
+	desktop={game.desktop}
 	onClose={() => game.closeSettings()}
 	onSave={(values) => game.saveSettings(values)}
 	onRefreshModels={(values) => game.refreshModels(values)}
+	onForgetKey={() => game.forgetApiKey()}
+	onOpenDataFolder={() => game.openDataFolder()}
+	onClearData={(mode) => game.clearData(mode)}
 />
 
 <CharacterModal

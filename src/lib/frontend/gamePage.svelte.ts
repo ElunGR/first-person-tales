@@ -4,7 +4,15 @@ import { DEFAULT_IMAGE_STYLE, type ImageStyle } from '$lib/imageStyles';
 import { api, ApiError, isAbortError } from './api';
 import { mergeReused, sameMedia, sameMessage } from './state';
 import { toast } from './toast.svelte';
-import type { MediaRecord, Message, ModelCatalogs, SettingsPayload, StatePayload } from './types';
+import type {
+	DataClearResult,
+	DesktopInfo,
+	MediaRecord,
+	Message,
+	ModelCatalogs,
+	SettingsPayload,
+	StatePayload
+} from './types';
 
 const CONTEXT_REMINDER_TOKENS = 35000;
 const TOKEN_NUMBER = new Intl.NumberFormat('en-US');
@@ -56,6 +64,8 @@ export class GamePageController {
 	canStopCurrentOperation = $state(false);
 
 	settings = $state<SettingsPayload | null>(null);
+	/** Null in a browser build or when the desktop shell did not answer. */
+	desktop = $state<DesktopInfo | null>(null);
 	modelCatalogs = $state<ModelCatalogs>({});
 	modelStatus = $state('');
 
@@ -131,7 +141,11 @@ export class GamePageController {
 		this.setBusy(true, 'Loading game…');
 		try {
 			// Do not unlock when one request rejects while the other can still apply stale state.
-			const results = await Promise.allSettled([this.loadState(), this.loadSettings()]);
+			const results = await Promise.allSettled([
+				this.loadState(),
+				this.loadSettings(),
+				this.loadDesktop()
+			]);
 			const failure = results.find((result) => result.status === 'rejected');
 			if (failure?.status === 'rejected') throw failure.reason;
 		} finally {
@@ -145,6 +159,15 @@ export class GamePageController {
 
 	private async loadSettings(): Promise<void> {
 		this.settings = await api<SettingsPayload>('/settings');
+	}
+
+	/** Desktop information is optional: the game works without the shell. */
+	private async loadDesktop(): Promise<void> {
+		try {
+			this.desktop = await api<DesktopInfo>('/desktop');
+		} catch {
+			this.desktop = null;
+		}
 	}
 
 	async openSettings(): Promise<void> {
@@ -527,8 +550,8 @@ export class GamePageController {
 		}
 	}
 
-	private async persistSettings(values: SettingsFormValues, closeAfter = true, notify = true): Promise<void> {
-		const payload = {
+	private settingsPayload(values: SettingsFormValues): Record<string, unknown> {
+		return {
 			narrator_parameters: values.narrator_parameters,
 			translation_language: values.translation_language,
 			image_style: values.image_style,
@@ -536,13 +559,82 @@ export class GamePageController {
 			image_model: values.image_model,
 			api_key: values.api_key || null
 		};
-		const saved = await api<SettingsPayload>('/settings', { method: 'PUT', body: payload });
+	}
+
+	private async persistSettings(values: SettingsFormValues, closeAfter = true, notify = true): Promise<void> {
+		const saved = await api<SettingsPayload>('/settings', {
+			method: 'PUT',
+			body: this.settingsPayload(values)
+		});
 		this.settings = saved;
 		// Keep the form on what the server just accepted (it merges the shipped
 		// defaults and normalizes names), instead of the values that were sent.
 		this.settingsDraft = draftFromSettings(saved);
 		if (closeAfter) this.settingsOpen = false;
 		if (notify) toast('Settings saved');
+	}
+
+	/** Remove data/key.bin through the settings route; VENICE_API_KEY cannot be cleared. */
+	async forgetApiKey(): Promise<void> {
+		if (this.busy || !this.settings) return;
+		if (!confirm('Forget the saved API key? You will need to enter it again in Settings.')) return;
+		this.setBusy(true, 'Forgetting the API key…');
+		try {
+			const saved = await api<SettingsPayload>('/settings', {
+				method: 'PUT',
+				body: { ...this.settingsPayload(draftFromSettings(this.settings)), clear_api_key: true }
+			});
+			this.settings = saved;
+			this.settingsDraft = draftFromSettings(saved);
+			toast('API key forgotten');
+		} catch (err) {
+			toast(`Could not forget the API key: ${(err as Error).message}`, 'err');
+		} finally {
+			this.setBusy(false);
+		}
+	}
+
+	/** Ask the desktop shell to open the game data folder. */
+	async openDataFolder(): Promise<void> {
+		if (this.busy) return;
+		try {
+			await api('/desktop', { method: 'POST', body: { action: 'open-data-folder' } });
+		} catch (err) {
+			toast(`Could not open the game folder: ${(err as Error).message}`, 'err');
+		}
+	}
+
+	/**
+	 * Remove service files, or start a clean game. Game mode reloads the page so
+	 * the interface never keeps a story the server has already reset.
+	 */
+	async clearData(mode: 'service' | 'game'): Promise<void> {
+		if (this.busy) return;
+		const question =
+			mode === 'game'
+				? 'Clear all game data?\n\nHistory, images and settings will be deleted, and a new empty game starts.\n\nThe API key is kept, and prompts.local.yaml (character and world) is not touched.'
+				: 'Clear service files?\n\nBackups, logs and browser caches will be deleted. The game itself is not touched.';
+		if (!confirm(question)) return;
+		this.setBusy(true, mode === 'game' ? 'Clearing game data…' : 'Clearing service files…');
+		try {
+			const result = await api<DataClearResult>('/desktop', {
+				method: 'POST',
+				body: { action: 'clear-data', mode }
+			});
+			if (mode === 'game') {
+				window.location.reload();
+				return;
+			}
+			toast(
+				result.failed.length
+					? `Service files cleared; ${result.failed.length} item(s) were in use`
+					: 'Service files cleared'
+			);
+		} catch (err) {
+			toast(`Could not clear data: ${(err as Error).message}`, 'err');
+		} finally {
+			this.setBusy(false);
+		}
 	}
 
 	/**

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import * as config from './config';
-import { getApiKeyStatus, type KeySource } from './keyring';
+import { getApiKeyStatus, keyStorageKind, type KeySource } from './keyring';
 import { dataDir } from './paths';
 import { utcStamp } from './time';
 import { writeFileAtomic } from './fsAtomic';
@@ -70,11 +70,14 @@ export function settingsIsCorrupt(): boolean {
 	return settingsCorruptPath === settingsPath();
 }
 
-/** Reset the corrupt flag and parsed-settings cache (tests). */
-export function resetSettingsStateForTests(): void {
+/** Reset the corrupt flag and parsed-settings cache. */
+export function resetSettingsState(): void {
 	settingsCorruptPath = null;
 	settingsCache = null;
 }
+
+/** Kept for existing tests; the cleanup action uses the same reset. */
+export const resetSettingsStateForTests = resetSettingsState;
 
 function invalidSettingsBackups(): string[] {
 	const root = dataDir();
@@ -233,7 +236,8 @@ export async function publicSettings(settings?: AppSettings): Promise<Record<str
 	return {
 		...current,
 		key_configured: credentialSource === 'environment' || credentialSource === 'keychain',
-		key_source: keySource
+		key_source: keySource,
+		key_storage: await keyStorageKind()
 	};
 }
 
