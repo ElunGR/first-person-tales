@@ -1,0 +1,3 @@
+# Dictionary license texts travel exactly as published in Electron's archive.
+build-resources/dictionary/licenses/* -text
+*.bdic -text

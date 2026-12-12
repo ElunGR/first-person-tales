@@ -21,3 +21,15 @@ First Person Tales is a deliberately simple text role-playing client powered by 
 ## Optional world building
 
 First Person Tales supports a world description for stories that benefit from an established setting, lore, locations, or rules. This is an optional aid rather than the project’s main focus: the core experience remains playing a character and building the story through what happens in the game. A story can begin and continue without a predefined world.
+
+## Development approach
+
+The maintainer is responsible for:
+
+- Prompts
+- Architecture and design
+- Manual testing
+
+The codebase itself is written with heavy LLM assistance.
+
+First Person Tales is not intended to be a product for mass distribution. Its main purpose is to demonstrate how this kind of application can work.

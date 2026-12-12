@@ -150,7 +150,69 @@ label {
   font-size: 14px;
 }
 
-.game { display: flex; flex-direction: column; gap: 14px; min-width: 0; width: min(1120px, 100%); }
+.game {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  width: min(1120px, 100%);
+  position: relative;
+}
+
+/* Story search: Ctrl+F in the desktop window (docs/desktop.md). */
+.find-bar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(27, 30, 40, 0.98);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+.find-bar .find-input {
+  width: 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--fg);
+  font: inherit;
+}
+.find-bar .find-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.find-bar .find-count {
+  min-width: 64px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.find-bar .find-step,
+.find-bar .find-close {
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+}
+.find-bar .find-step:hover:not(:disabled),
+.find-bar .find-close:hover:not(:disabled) { background: var(--panel-2); }
+
+/* Matches are painted outside the DOM by the CSS Custom Highlight API. */
+::highlight(fpt-find-match) {
+  background-color: rgba(239, 173, 98, 0.32);
+}
+::highlight(fpt-find-active) {
+  background-color: var(--note);
+  color: #101219;
+}
+
 .messages {
   flex: 1;
   overflow-y: auto;

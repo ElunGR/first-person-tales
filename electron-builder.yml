@@ -23,6 +23,13 @@ extraFiles:
     to: prompts.yaml
   - from: LICENSE
     to: LICENSE
+  # English Hunspell dictionary: the build must spell check without a network.
+  - from: build-resources/dictionary
+    to: dictionary
+    filter:
+      - en-US.bdic
+      - en-US.LICENSE.txt
+      - licenses/**
 
 # Only the two languages the interface uses; the rest are Chromium locales.
 electronLanguages:

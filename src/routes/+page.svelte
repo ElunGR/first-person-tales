@@ -17,6 +17,10 @@
 	let viewerOpen = $state(false);
 	let viewerMedia = $state<MediaRecord | null>(null);
 	let viewerReturnFocus = $state<HTMLElement | null>(null);
+	// The story search only owns Ctrl+F when nothing covers the story.
+	const findDisabled = $derived(
+		viewerOpen || game.settingsOpen || game.characterOpen || game.worldOpen || game.mediaOpen
+	);
 
 	function openViewer(item: MediaRecord, trigger: HTMLElement): void {
 		viewerMedia = item;
@@ -68,6 +72,7 @@
 	contextLabel={game.contextLabel}
 	showStop={game.showStop}
 	canUndo={game.canUndoSummary}
+	{findDisabled}
 	bind:inputDraft={game.inputDraft}
 	onStartEdit={(index) => game.startEdit(index)}
 	onCancelEdit={() => (game.editingMessageId = null)}

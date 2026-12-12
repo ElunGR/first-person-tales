@@ -26,7 +26,7 @@ const { createLogger } = require('./logger.cjs');
 const { assertLocalOrigin, expectedOrigin } = require('./origin.cjs');
 const { readWindowState, saveWindowState, windowBounds } = require('./windowState.cjs');
 
-const { app, BrowserWindow, Menu, dialog, safeStorage, screen, shell } = electron;
+const { app, BrowserWindow, Menu, dialog, safeStorage, screen, session, shell } = electron;
 
 const packaged = app.isPackaged;
 /** The portable folder the player extracted; data and prompts live here. */
@@ -42,6 +42,23 @@ const dataDir = path.join(rootDir, 'data');
 const profileDir = path.join(dataDir, '.p');
 const logsDir = path.join(dataDir, 'logs');
 const windowStatePath = path.join(dataDir, 'window.json');
+/** English is the only interface language that needs spell checking (docs/desktop.md). */
+const SPELLCHECK_LANGUAGE = 'en-US';
+/**
+ * Chromium loads its Hunspell dictionary from the browser profile and downloads
+ * one only when it is missing. The portable build must work offline, so the
+ * dictionary ships with the app (build-resources/dictionary, extraFiles) and is
+ * copied into the profile on first start; deleting data/ removes it with the
+ * rest of the game folder.
+ */
+const bundledDictionaryPath = packaged
+	? path.join(rootDir, 'dictionary', `${SPELLCHECK_LANGUAGE}.bdic`)
+	: path.join(appDir, 'build-resources', 'dictionary', `${SPELLCHECK_LANGUAGE}.bdic`);
+const spellCheckerDictionaryDir = path.join(profileDir, 'Dictionaries');
+const spellCheckerDictionaryPath = path.join(
+	spellCheckerDictionaryDir,
+	`${SPELLCHECK_LANGUAGE}.bdic`
+);
 const smokeMode = process.argv.includes('--smoke-test')
 	? 'full'
 	: process.argv.includes('--smoke-verify')
@@ -136,6 +153,9 @@ async function bootstrap() {
 		return;
 	}
 	warnAboutFolderLocation();
+	// Must run before the window exists: Chromium reads the profile dictionaries
+	// when the session's spell checker starts.
+	installSpellChecker();
 
 	try {
 		httpServer = await startServer();
@@ -191,6 +211,40 @@ function warnAboutFolderLocation() {
 		message: 'The game folder may cause problems.',
 		detail: warnings.join('\n\n'),
 		buttons: ['Continue']
+	});
+}
+
+/**
+ * English spell checking with a dictionary that travels with the build.
+ * Chromium keeps the dictionary and the words a player adds in the browser
+ * profile, so everything lands under data/ and disappears with the game folder.
+ */
+function installSpellChecker() {
+	try {
+		if (!fs.existsSync(spellCheckerDictionaryPath)) {
+			if (fs.existsSync(bundledDictionaryPath)) {
+				fs.mkdirSync(spellCheckerDictionaryDir, { recursive: true });
+				fs.copyFileSync(bundledDictionaryPath, spellCheckerDictionaryPath);
+				logger.write('installed the bundled en-US dictionary');
+			} else {
+				logger.write('the bundled en-US dictionary is missing', bundledDictionaryPath);
+			}
+		}
+	} catch (error) {
+		logger.write('the bundled dictionary could not be installed', error);
+	}
+
+	const ses = session.defaultSession;
+	ses.setSpellCheckerLanguages([SPELLCHECK_LANGUAGE]);
+	ses.on('spellcheck-dictionary-initialized', (_event, language) => {
+		logger.write(`spell checker ready: ${language}`);
+	});
+	ses.on('spellcheck-dictionary-download-begin', (_event, language) => {
+		logger.write(`downloading the ${language} dictionary`);
+	});
+	ses.on('spellcheck-dictionary-download-failure', (_event, language, error) => {
+		// Nothing is underlined without a dictionary, so a failure must be visible.
+		logger.write(`the ${language} dictionary could not be downloaded`, error);
 	});
 }
 
@@ -306,7 +360,7 @@ function createWindow() {
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
-			spellcheck: false,
+			spellcheck: true,
 			devTools: !packaged
 		}
 	});
@@ -366,6 +420,24 @@ function installWindowGuards(window) {
 	contents.on('context-menu', (_event, params) => {
 		const template = [];
 		if (params.isEditable) {
+			if (params.misspelledWord) {
+				const suggestions = params.dictionarySuggestions.slice(0, 5);
+				for (const suggestion of suggestions) {
+					template.push({
+						label: suggestion,
+						click: () => contents.replaceMisspelling(suggestion)
+					});
+				}
+				if (suggestions.length === 0) {
+					template.push({ label: 'No spelling suggestions', enabled: false });
+				}
+				template.push({ type: 'separator' });
+				template.push({
+					label: `Add "${params.misspelledWord}" to the dictionary`,
+					click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord)
+				});
+				template.push({ type: 'separator' });
+			}
 			template.push(
 				{ role: 'cut' },
 				{ role: 'copy' },
@@ -484,6 +556,34 @@ async function runSmoke(window, mode) {
 			if (!put.ok) throw new Error('PUT /settings failed: ' + put.status + ' ' + JSON.stringify(putBody));
 			` : ''}
 			const after = await readJson(await fetch('/settings'));
+			// Story search: Ctrl+F opens the bar, a query is counted and Esc closes it.
+			const find = { opened: false, counter: '', matched: false, closed_on_escape: false };
+			const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+			await sleep(150);
+			const findBar = document.querySelector('.find-bar');
+			if (findBar) {
+				find.opened = true;
+				const findInput = findBar.querySelector('.find-input');
+				const findCount = () => (findBar.querySelector('.find-count') || {}).textContent || '';
+				const typeQuery = async (value) => {
+					findInput.value = value;
+					findInput.dispatchEvent(new Event('input', { bubbles: true }));
+					await sleep(150);
+				};
+				await typeQuery('zzz-not-in-the-story');
+				find.counter = findCount();
+				const messages = Array.isArray(state.messages) ? state.messages : [];
+				const firstText = messages.length && typeof messages[0].content === 'string' ? messages[0].content : '';
+				const word = firstText.trim().split(/\s+/).find((item) => item.length >= 4);
+				if (word) {
+					await typeQuery(word);
+					find.matched = findCount() !== 'No results' && findCount() !== '';
+				}
+				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				await sleep(150);
+				find.closed_on_escape = document.querySelector('.find-bar') === null;
+			}
 			const ui = { settings_opened: false, game_data: false, open_game_data: false, clear_service: false, clear_game: false, forget_key: false };
 			const settingsButton = [...document.querySelectorAll('button')].find(
 				(button) => button.textContent.trim() === 'Settings'
@@ -521,6 +621,7 @@ async function runSmoke(window, mode) {
 				text_model: after.text_model,
 				desktop: desktop.desktop === true,
 				data_dir: desktop.data_dir,
+				find,
 				ui
 			};
 		})()`;
@@ -532,7 +633,10 @@ async function runSmoke(window, mode) {
 			(mode === 'verify' ||
 				(result.ui?.settings_opened === true &&
 					result.ui?.game_data === true &&
-					result.ui?.clear_game === true));
+					result.ui?.clear_game === true &&
+					result.find?.opened === true &&
+					result.find?.counter === 'No results' &&
+					result.find?.closed_on_escape === true));
 	} catch (error) {
 		console.log(
 			`SMOKE_RESULT ${JSON.stringify({

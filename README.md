@@ -22,7 +22,7 @@ Avoid OneDrive, Dropbox, and Google Drive folders: syncing can lock files while 
 
 ### Option 2: From Source
 
-Requires **Node.js 20+**.
+Requires **Node.js 22+** (the current Node line; 20 is out of support).
 
 ```bash
 npm install

@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { ContextLabel } from '$lib/frontend/gamePage.svelte';
 	import type { MediaRecord, Message } from '$lib/frontend/types';
+	import { HistoryFind } from '$lib/frontend/findState.svelte';
+	import { untrack } from 'svelte';
+	import FindBar from './FindBar.svelte';
 	import MessageCard from './MessageCard.svelte';
 
 	let {
@@ -13,6 +16,7 @@
 		contextLabel,
 		showStop,
 		canUndo,
+		findDisabled = false,
 		inputDraft = $bindable(''),
 		onStartEdit,
 		onCancelEdit,
@@ -40,6 +44,8 @@
 		contextLabel: ContextLabel;
 		showStop: boolean;
 		canUndo: boolean;
+		/** True while a modal covers the story: Ctrl+F keeps its default meaning there. */
+		findDisabled: boolean;
 		inputDraft: string;
 		onStartEdit: (index: number) => void;
 		onCancelEdit: () => void;
@@ -60,6 +66,7 @@
 	} = $props();
 
 	const EMPTY_ATTACHMENTS: MediaRecord[] = [];
+	const find = new HistoryFind();
 	let messagesBox: HTMLDivElement | undefined = $state(undefined);
 	let wasAtBottom = true;
 
@@ -73,14 +80,48 @@
 		}
 	});
 
+	// The find bar searches what is on screen, so it re-runs when the story or
+	// the edit state changes under it.
+	$effect(() => {
+		untrack(() => find.attach(messagesBox ?? null));
+	});
+
+	$effect(() => {
+		void messages.length;
+		void editingMessageId;
+		untrack(() => {
+			if (find.open) find.refresh();
+		});
+	});
+
+	$effect(() => {
+		if (findDisabled && find.open) find.close();
+	});
+
+	function windowKeydown(event: KeyboardEvent): void {
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+			if (findDisabled) return;
+			event.preventDefault();
+			find.show();
+			return;
+		}
+		if (event.key === 'Escape' && find.open) {
+			event.preventDefault();
+			find.close();
+		}
+	}
+
 	function messagesScroll(): void {
 		if (!messagesBox) return;
 		wasAtBottom = messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 80;
 	}
 </script>
 
+<svelte:window onkeydown={windowKeydown} />
+
 <main class="layout">
 	<section class="panel game" aria-label="Chat">
+		<FindBar {find} />
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			class="messages"

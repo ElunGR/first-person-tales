@@ -1,0 +1,38 @@
+English spell-check dictionary (en-US.bdic)
+===========================================
+
+What this file is
+-----------------
+`en-US.bdic` is Chromium's compiled Hunspell dictionary for English (United
+States). First Person Tales ships it so the desktop build can underline
+misspelled English words without downloading anything at run time.
+
+Where it comes from
+-------------------
+The file is the member `en-US-10-1.bdic` of the `hunspell_dictionaries.zip`
+archive that the Electron project publishes with every release (Electron
+v44.12.1 here). It is redistributed unchanged apart from the name: the desktop
+shell copies it into the browser profile as `Dictionaries/en-US.bdic`, because
+that is the name Chromium looks up.
+
+Upstream archive:
+https://github.com/electron/electron/releases/download/v44.12.1/hunspell_dictionaries.zip
+
+Chromium's dictionary sources (word lists and affix files):
+https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/
+
+License
+-------
+The archive's own `COPYING` file carries the German-style tri-license line
+
+    GPL 2.0/LGPL 2.1/MPL 1.1 tri-license/LGPL 3.0
+
+which is the licensing scheme of the Hunspell dictionaries bundled with
+Chromium. The full texts travel next to this notice in `licenses/`:
+
+* `licenses/COPYING`     — the archive's tri-license copy
+* `licenses/COPYING.LGPL` — GNU Lesser General Public License 2.1
+* `licenses/COPYING.MPL` — Mozilla Public License 1.1
+
+No part of the dictionary is modified by this project, and nothing in the game
+links against Hunspell code: the file is data read by Chromium's spell checker.
