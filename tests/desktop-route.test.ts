@@ -72,6 +72,7 @@ describe('desktop route', () => {
 		fs.mkdirSync(path.join(dataDir(), '.p', 'Cache'), { recursive: true });
 		fs.writeFileSync(path.join(dataDir(), '.p', 'Cache', 'data_0'), 'cache');
 		fs.writeFileSync(path.join(dataDir(), '.hidden.tmp'), 'temp');
+		fs.writeFileSync(path.join(dataDir(), 'session.deadbeef.tmp'), 'temp');
 
 		const { POST } = await import('../src/routes/desktop/+server');
 		const response = await POST(desktopEvent({ action: 'clear-data', mode: 'service' }));
@@ -84,8 +85,29 @@ describe('desktop route', () => {
 		expect(fs.existsSync(path.join(dataDir(), 'diagnostics.log'))).toBe(false);
 		expect(fs.existsSync(path.join(dataDir(), '.p', 'Cache'))).toBe(false);
 		expect(fs.existsSync(path.join(dataDir(), '.hidden.tmp'))).toBe(false);
+		expect(fs.existsSync(path.join(dataDir(), 'session.deadbeef.tmp'))).toBe(false);
 		expect(fs.existsSync(sessionPath())).toBe(true);
 		expect(getSession().messages).toHaveLength(1);
+	});
+
+	it('waits for an active session mutation before clearing data', async () => {
+		const { sessionLock } = await import('../src/lib/server/lock');
+		let release!: () => void;
+		const hold = sessionLock.runExclusive(
+			() => new Promise<void>((resolve) => { release = resolve; })
+		);
+		await Promise.resolve();
+		const { POST } = await import('../src/routes/desktop/+server');
+		let finished = false;
+		const clearing = Promise.resolve(POST(desktopEvent({ action: 'clear-data', mode: 'service' })))
+			.then((response) => { finished = true; return response; });
+
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(finished).toBe(false);
+
+		release();
+		await hold;
+		expect((await clearing).status).toBe(200);
 	});
 
 	it('clears the game, settings and images but keeps the key and player prompts', async () => {

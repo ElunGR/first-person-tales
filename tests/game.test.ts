@@ -1,6 +1,7 @@
 /** Game flow: prompt assembly, narrator turns, summary, utilities, rollback. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import { MAX_TEXT_INPUT_CHARS } from '../src/lib/server/config';
 import { LLMError, type CompletionOptions, type TokenUsage } from '../src/lib/server/llm';
 import { newMessage } from '../src/lib/server/models';
 import {
@@ -18,7 +19,7 @@ import {
 	undoResummary
 } from '../src/lib/server/game';
 import { loadSettings, saveSettings } from '../src/lib/server/settings';
-import { localPromptsPath } from '../src/lib/server/paths';
+import { localPromptsPath, sessionPath } from '../src/lib/server/paths';
 import {
 	getPlayerCharacterDescription,
 	getWorldDescription,
@@ -142,6 +143,19 @@ describe('narrator turns', () => {
 		expect(session.messages).toEqual([]);
 	});
 
+	it('refuses to store an oversized narrator reply and leaves nothing on disk', async () => {
+		const session = new Session();
+		const before = session.toDict();
+		const reply = 'x'.repeat(MAX_TEXT_INPUT_CHARS + 1);
+
+		await expect(chat(session, 'I look around.', new FakeLLM([reply]))).rejects.toMatchObject({
+			status: 502,
+			message: expect.stringMatching(/too long to save/)
+		});
+		expect(session.toDict()).toEqual(before);
+		expect(fs.existsSync(sessionPath())).toBe(false);
+	});
+
 	it('leaves disk unchanged when the final chat save fails', async () => {
 		const session = new Session();
 		const before = session.toDict();
@@ -237,6 +251,20 @@ describe('summary and undo', () => {
 		await expect(resummary(empty, new FakeLLM([]))).rejects.toThrow('History is empty');
 		const session = new Session({ messages: [newMessage({ role: 'user', content: 'one' })] });
 		expect(() => undoResummary(session)).toThrow('Nothing to undo');
+	});
+
+	it('refuses an oversized summary digest instead of saving an unreadable session', async () => {
+		const session = new Session({ messages: [newMessage({ role: 'user', content: 'one' })] });
+		const before = session.toDict();
+
+		await expect(
+			resummary(session, new FakeLLM(['x'.repeat(MAX_TEXT_INPUT_CHARS + 1)]))
+		).rejects.toMatchObject({
+			status: 502,
+			message: expect.stringMatching(/too long to save/)
+		});
+		expect(session.toDict()).toEqual(before);
+		expect(fs.existsSync(sessionPath())).toBe(false);
 	});
 });
 

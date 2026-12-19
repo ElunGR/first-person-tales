@@ -219,6 +219,19 @@ describe('image style settings', () => {
 		expect(result.status).toBe(422);
 		expect(loadSettings().image_style).toBe('anime');
 	});
+
+	it('keeps the saved translation language for an older client that omits it', async () => {
+		const settings = loadSettings();
+		settings.translation_language = 'Korean';
+		saveSettings(settings);
+		const { PUT } = await import('../src/routes/settings/+server');
+
+		const result = await PUT({ request: settingsRequest({}) } as never);
+
+		expect(result.status).toBe(200);
+		expect((await result.json()).translation_language).toBe('Korean');
+		expect(loadSettings().translation_language).toBe('Korean');
+	});
 });
 
 describe('keyring status handling', () => {

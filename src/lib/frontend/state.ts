@@ -18,6 +18,7 @@ export function sameMedia(a: MediaRecord, b: MediaRecord): boolean {
 		a.kind === b.kind &&
 		a.file === b.file &&
 		(a.source_text ?? '') === (b.source_text ?? '') &&
+		(a.prompt ?? '') === (b.prompt ?? '') &&
 		(a.created_at ?? '') === (b.created_at ?? '')
 	);
 }

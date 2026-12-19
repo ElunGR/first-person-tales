@@ -89,6 +89,7 @@ export class Session {
 				kind: item.kind,
 				file: item.file,
 				source_text: item.source_text,
+				...(item.prompt ? { prompt: item.prompt } : {}),
 				created_at: item.created_at
 			})),
 			narrator_start: this.narratorStart,
@@ -163,7 +164,15 @@ export class Session {
 	save(): void {
 		const target = sessionPath();
 		ensureSessionDirectories();
-		const payload = JSON.stringify(this.toDict(), null, 2);
+		const data = this.toDict();
+		try {
+			// The loader is strict; never write a state it would reject later.
+			validateSessionPayload(data);
+		} catch (err) {
+			console.warn(`Refusing to save an invalid session: ${(err as Error)?.message ?? err}`);
+			throw new AppError(500, 'The game state is invalid and was not saved');
+		}
+		const payload = JSON.stringify(data, null, 2);
 		try {
 			writeSessionFileAtomic(target, payload);
 		} catch (err) {
@@ -288,7 +297,13 @@ export class Session {
 		}
 	}
 
-	addMedia(input: { messageId: string; kind: MediaKind; file: string; sourceText?: string }): MediaRecord {
+	addMedia(input: {
+		messageId: string;
+		kind: MediaKind;
+		file: string;
+		sourceText?: string;
+		prompt?: string;
+	}): MediaRecord {
 		if (this.messageIndexById(input.messageId) === null) {
 			throw new AppError(409, 'message changed during generation');
 		}
@@ -298,6 +313,7 @@ export class Session {
 			kind: input.kind,
 			file: path.basename(input.file),
 			source_text: input.sourceText ?? '',
+			...(input.prompt ? { prompt: input.prompt } : {}),
 			created_at: utcNowIso()
 		};
 		const snapshot = this.snapshotTranscript();
@@ -309,6 +325,42 @@ export class Session {
 			throw err;
 		}
 		return record;
+	}
+
+	/**
+	 * Replace an existing attachment's file and prompt in place. The record
+	 * keeps its id and message, so the image slot in the story stays the same.
+	 * A failed save restores the previous record and keeps its file; after a
+	 * successful save the superseded file is removed.
+	 */
+	replaceMedia(
+		mediaId: string,
+		input: { file: string; sourceText: string; prompt?: string }
+	): MediaRecord {
+		const index = this.media.findIndex((item) => item.id === mediaId);
+		if (index < 0) {
+			throw new AppError(404, 'media not found');
+		}
+		const previous = this.media[index];
+		const updated: MediaRecord = {
+			...previous,
+			file: path.basename(input.file),
+			source_text: input.sourceText,
+			...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
+			created_at: utcNowIso()
+		};
+		const snapshot = this.snapshotTranscript();
+		this.media[index] = updated;
+		try {
+			this.save();
+		} catch (err) {
+			this.restoreTranscript(snapshot, { persist: false });
+			throw err;
+		}
+		if (previous.file !== updated.file) {
+			this.deleteMediaFiles([previous]);
+		}
+		return updated;
 	}
 
 	deleteMedia(mediaId: string): void {

@@ -19,7 +19,8 @@
 		onTranslate,
 		onOpenMedia,
 		onOpenViewer,
-		onDeleteMedia
+		onDeleteMedia,
+		onRegenerateMedia
 	}: {
 		message: Message;
 		index: number;
@@ -37,6 +38,7 @@
 		onOpenMedia: (index: number) => void;
 		onOpenViewer: (media: MediaRecord, trigger: HTMLElement) => void;
 		onDeleteMedia: (mediaId: string) => void;
+		onRegenerateMedia: (mediaId: string) => void;
 	} = $props();
 
 	// The edit buffer intentionally initializes from the message once; the
@@ -175,6 +177,16 @@
 						/>
 					</button>
 					<div class="attachment-controls overlay">
+						<button
+							type="button"
+							class="attachment-regenerate"
+							title={media.source_text?.trim()
+								? 'Regenerate image with the current style and model'
+								: 'This image has no saved prompt to regenerate from'}
+							aria-label="Regenerate image"
+							disabled={busy || !media.source_text?.trim()}
+							onclick={() => onRegenerateMedia(media.id)}
+						><span aria-hidden="true">↻</span></button>
 						<button
 							type="button"
 							class="attachment-expand"

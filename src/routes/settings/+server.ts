@@ -24,7 +24,7 @@ export const PUT = apiHandler(async ({ request }) => {
 			// An older client that does not send the dictionary keeps the saved
 			// one; an empty dictionary is a deliberate "send no fields" choice.
 			narrator_parameters: body.narrator_parameters ?? current.narrator_parameters,
-			translation_language: body.translation_language,
+			translation_language: body.translation_language ?? current.translation_language,
 			image_style: body.image_style ?? current.image_style,
 			text_model: body.text_model ?? current.text_model,
 			image_model: body.image_model ?? current.image_model

@@ -4,7 +4,12 @@
  * tests control the exact client instance.
  */
 import crypto from 'node:crypto';
-import { CREATIVE_UTILITY_TEMPERATURE, UTILITY_TEMPERATURE, WORLD_EXPANSION_MAX_TOKENS } from './config';
+import {
+	CREATIVE_UTILITY_TEMPERATURE,
+	MAX_TEXT_INPUT_CHARS,
+	UTILITY_TEMPERATURE,
+	WORLD_EXPANSION_MAX_TOKENS
+} from './config';
 import { AppError } from './errors';
 import type { CompletionProvider } from './llm';
 import { newMessage, type MediaKind, type Message } from './models';
@@ -15,6 +20,18 @@ import { utcNowIso } from './time';
 
 function systemWithContext(promptName: string): string {
 	return `${getPrompt(promptName)}\n\n${composeRoleplayContext()}`.trim();
+}
+
+/**
+ * Provider prose is stored as a message. The strict session schema rejects
+ * longer content on the next load, so never let an oversized reply reach disk.
+ */
+function assertStorableMessageContent(content: string, what: string): void {
+	if (content.length <= MAX_TEXT_INPUT_CHARS) return;
+	throw new AppError(
+		502,
+		`${what} is too long to save (${content.length} characters; limit ${MAX_TEXT_INPUT_CHARS}). Nothing was saved.`
+	);
 }
 
 /** Active compact branch, preserving chat roles for provider requests. */
@@ -98,8 +115,10 @@ async function narratorTurn(
 			...narratorCompletionOptions(),
 			signal: options.signal
 		});
+		const content = reply.trim();
+		assertStorableMessageContent(content, 'The narrator reply');
 		recordNarratorPromptTokens(session, llm);
-		const assistant = newMessage({ role: 'assistant', content: reply.trim() });
+		const assistant = newMessage({ role: 'assistant', content });
 		session.appendMessage(assistant, { persist: false });
 		session.save();
 		if (options.cleanupMedia) cleanupUnreferencedMediaFiles(session);
@@ -219,6 +238,7 @@ export async function resummary(
 	if (!digest) {
 		throw new AppError(400, 'The narrator returned an empty summary');
 	}
+	assertStorableMessageContent(digest, 'The summary');
 
 	const previousStart = session.narratorStart;
 	const snapshot = session.snapshotTranscript();
@@ -385,5 +405,4 @@ export async function prepareMediaText(
 	);
 	return raw.trim().replace(/^"+/, '').replace(/"+$/, '').slice(0, 1800);
 }
-
 

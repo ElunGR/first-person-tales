@@ -5,6 +5,7 @@ import { APPLICATION_VERSION, rootDir } from '$lib/server/config';
 import { clearGameData, clearServiceData } from '$lib/server/dataMaintenance';
 import { desktopBridge, isDesktopApp } from '$lib/server/desktop';
 import { HttpError } from '$lib/server/http';
+import { sessionLock } from '$lib/server/lock';
 import { dataDir } from '$lib/server/paths';
 
 const DesktopActionSchema = z.strictObject({
@@ -32,6 +33,10 @@ export const POST = apiHandler(async ({ request }) => {
 		return json({ ok: true });
 	}
 	const mode = body.mode ?? 'service';
-	const result = mode === 'game' ? clearGameData() : clearServiceData();
+	// Clearing files while a turn/media write is in flight could resurrect data
+	// or delete a freshly written file; serialize with every session mutation.
+	const result = await sessionLock.runExclusive(() =>
+		mode === 'game' ? clearGameData() : clearServiceData()
+	);
 	return json({ ok: true, mode, ...result });
 });

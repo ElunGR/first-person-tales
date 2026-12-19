@@ -24,8 +24,27 @@ export function clearModelCapabilitiesForTests(): void {
 	MODEL_CAPABILITIES.clear();
 }
 
-function sleep(seconds: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+function abortError(): DOMException {
+	return new DOMException('The operation was aborted', 'AbortError');
+}
+
+/** Backoff that still responds to the explicit Stop action. */
+function sleep(seconds: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(abortError());
+			return;
+		}
+		const timer = setTimeout(() => {
+			signal?.removeEventListener('abort', onAbort);
+			resolve();
+		}, seconds * 1000);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(abortError());
+		};
+		signal?.addEventListener('abort', onAbort, { once: true });
+	});
 }
 
 /** Use Venice's rate-limit reset when supplied, otherwise back off. */
@@ -96,7 +115,7 @@ export async function veniceRequest(
 		if (!mayRetryStatus(method, response.status) || attempt === MAX_REQUEST_ATTEMPTS - 1) {
 			return response;
 		}
-		await sleep(retryDelay(response.headers, attempt));
+		await sleep(retryDelay(response.headers, attempt), options.signal);
 	}
 	throw new Error('unreachable');
 }

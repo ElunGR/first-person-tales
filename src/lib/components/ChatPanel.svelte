@@ -28,6 +28,7 @@
 		onOpenMedia,
 		onOpenViewer,
 		onDeleteMedia,
+		onRegenerateMedia,
 		onImprove,
 		onSummarize,
 		onUndoSummary,
@@ -57,6 +58,7 @@
 		onOpenMedia: (index: number) => void;
 		onOpenViewer: (media: MediaRecord, trigger: HTMLElement) => void;
 		onDeleteMedia: (mediaId: string) => void;
+		onRegenerateMedia: (mediaId: string) => void;
 		onImprove: () => void;
 		onSummarize: () => void;
 		onUndoSummary: () => void;
@@ -159,6 +161,7 @@
 						onOpenMedia={onOpenMedia}
 						onOpenViewer={onOpenViewer}
 						onDeleteMedia={onDeleteMedia}
+						onRegenerateMedia={onRegenerateMedia}
 					/>
 				{/each}
 			{/if}
@@ -181,28 +184,35 @@
 					}
 				}}
 			></textarea>
-			<div class="composer-status" class:busy aria-live="polite" aria-busy={busy} role="status">
+			<div class="composer-status" class:busy class:warning={contextLabel.warning}>
 				<span class="status-indicator" aria-hidden="true"></span>
-				<span>{statusText || 'Ready'}</span>
-			</div>
-			<div class="composer-actions">
-				<div class="summarize-group" class:warning={contextLabel.warning}>
+				<span class="composer-status-text" role="status" aria-live="polite" aria-busy={busy}>{statusText || 'Ready'}</span>
+				<div class="context-rail" class:warning={contextLabel.warning}>
+					<span class="context-rail-label">Last request</span>
+					<span class="context-tokens" title={contextLabel.title}>{contextLabel.value}</span>
 					<button
-						class="summarize"
 						type="button"
+						class="context-action"
 						disabled={busy || messages.length === 0}
 						title="Replace the narrator's active context with a compact summary. The full history stays visible."
-						onclick={onSummarize}>Summarize context</button
+						onclick={onSummarize}>Summarize</button
 					>
-					{#if canUndo}
-						<button class="ghost" type="button" disabled={busy} onclick={onUndoSummary}>Undo summary</button>
+					{#if contextLabel.warning}
+						<span class="visually-hidden">Summarization recommended.</span>
 					{/if}
-					<span
-						class="context-tokens"
-						class:warning={contextLabel.warning}
-						title={contextLabel.title}
-					>{contextLabel.text}</span>
+					{#if canUndo}
+						<span class="context-rail-sep" aria-hidden="true"></span>
+						<button
+							type="button"
+							class="context-undo"
+							disabled={busy}
+							title="Undo the latest summary and restore the previous active context"
+							onclick={onUndoSummary}>Undo summary</button
+						>
+					{/if}
 				</div>
+			</div>
+			<div class="composer-actions">
 				<div class="composer-primary-actions">
 					<button class="ghost" type="button" disabled={busy} onclick={onImprove}>Improve</button>
 					{#if !showStop}

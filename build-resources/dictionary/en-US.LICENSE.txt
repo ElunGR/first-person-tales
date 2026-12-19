@@ -11,9 +11,12 @@ Where it comes from
 -------------------
 The file is the member `en-US-10-1.bdic` of the `hunspell_dictionaries.zip`
 archive that the Electron project publishes with every release (Electron
-v44.12.1 here). It is redistributed unchanged apart from the name: the desktop
-shell copies it into the browser profile as `Dictionaries/en-US.bdic`, because
-that is the name Chromium looks up.
+v44.12.1 here). It is redistributed byte-for-byte unchanged apart from the
+name: the desktop shell copies it into the browser profile as
+`Dictionaries/en-US.bdic`, because that is the name Chromium looks up.
+
+Local SHA-256 of `en-US.bdic` (same bytes as the archive member):
+`a075b01d9b015c616511a9e87da77da3d9881621db32f584e4606ddabf1c1100`
 
 Upstream archive:
 https://github.com/electron/electron/releases/download/v44.12.1/hunspell_dictionaries.zip
@@ -21,18 +24,27 @@ https://github.com/electron/electron/releases/download/v44.12.1/hunspell_diction
 Chromium's dictionary sources (word lists and affix files):
 https://chromium.googlesource.com/chromium/deps/hunspell_dictionaries/
 
-License
--------
-The archive's own `COPYING` file carries the German-style tri-license line
+License and notices
+-------------------
+The English dictionary comes from SCOWL. Its upstream README describes the
+English dictionaries as being under SCOWL's copyright and includes the Ispell
+BSD notice for the modified affix file, as well as other copyright, public
+domain and permission notices for the sources used to build the word lists and
+inflection data (including WordNet, UKACD, ENABLE, Moby and VarCon).
 
-    GPL 2.0/LGPL 2.1/MPL 1.1 tri-license/LGPL 3.0
+The complete upstream notice is copied unchanged to `en-US.SOURCES.txt` in
+this directory. It is the controlling copyright/sources/credits notice for the
+English dictionaries; read it together with this file.
 
-which is the licensing scheme of the Hunspell dictionaries bundled with
-Chromium. The full texts travel next to this notice in `licenses/`:
+The Electron archive also ships an aggregated `COPYING` file whose first line
+is a GPL/LGPL/MPL tri-license header. That collection covers the dictionary
+archive as a whole and is not a substitute for the English-specific notice in
+`en-US.SOURCES.txt`. The project keeps the archive's files unchanged:
 
-* `licenses/COPYING`     — the archive's tri-license copy
+* `en-US.SOURCES.txt`   — upstream `README_en_US.txt` for the English dictionaries
+* `licenses/COPYING`    — the archive's aggregated license text
 * `licenses/COPYING.LGPL` — GNU Lesser General Public License 2.1
-* `licenses/COPYING.MPL` — Mozilla Public License 1.1
+* `licenses/COPYING.MPL`  — Mozilla Public License 1.1
 
 No part of the dictionary is modified by this project, and nothing in the game
 links against Hunspell code: the file is data read by Chromium's spell checker.

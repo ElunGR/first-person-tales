@@ -84,6 +84,7 @@
 	onOpenMedia={(index) => game.openMedia(index)}
 	onOpenViewer={openViewer}
 	onDeleteMedia={(mediaId) => game.deleteMedia(mediaId)}
+	onRegenerateMedia={(mediaId) => game.regenerateMedia(mediaId)}
 	onImprove={() => game.improveDraft()}
 	onSummarize={() => game.summarize()}
 	onUndoSummary={() => game.undoSummary()}

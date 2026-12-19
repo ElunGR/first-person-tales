@@ -33,6 +33,7 @@ narrator: |
 
   # Summary rules
   - When a user message begins with "# Story Summary", treat it as the authoritative compressed history of the story so far. It describes events that already happened; dialogue turns after it are newer and take precedence where they differ. Continue from the latest turn as if all summarized events already happened
+  - The story summary takes precedence over the world description where they conflict
 
 player_character: |
   # PC (Player character)
@@ -160,9 +161,10 @@ summary_request: |
   1. CURRENT STATE: latest `[Day of the week | Date | Time | Location]` header verbatim, then 1–2 sentences on where the PC is, what they are doing, and the immediate situation — the scene the story resumes from
   2. GLOBAL OVERVIEW: world, overarching goals, atmosphere, and tone
   3. KEY CHARACTERS: one bullet per significant named NPC — appearance, personality/voice essentials, and current relationship to PC (trust, debts, conflicts, secrets). End every bullet with how they address PC (exact titles, nicknames, formality/tone).
-  4. KEY EVENTS (Chronological): compact bullets of events that shaped the story, with cause and effect
-  5. CURRENT PC STATE: items, money, learned abilities or spells (in-world names), injuries, revealed secrets, reputation, appearance or emotional shifts
-  6. OPEN THREADS & FUTURE PLANS: unresolved mysteries, clues, promises, deadlines, active player intentions, and next hooks
+  4. KEY LOCATIONS: one bullet per significant location — characters who may be there, layout details that matter, smells, colors, sounds, and the location's purpose in the scenario
+  5. KEY EVENTS (Chronological): compact bullets of events that shaped the story, with cause and effect
+  6. CURRENT PC STATE: items, money, learned abilities or spells (in-world names), injuries, revealed secrets, reputation, appearance or emotional shifts
+  7. OPEN THREADS & FUTURE PLANS: unresolved mysteries, clues, promises, deadlines, active player intentions, and next hooks
 
   # Rules
   - Language: English, plain factual prose

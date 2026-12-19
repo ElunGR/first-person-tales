@@ -67,8 +67,9 @@ Write an action and click **Send**, or use `[OOC: ...]` for out-of-character ins
 | **Improve** | Rewrite your draft before sending. |
 | **Edit / Resend / Regenerate** | Edit a turn or branch from it (replaces subsequent turns). |
 | **Translate** | Translate a narrator message into your chosen language. |
-| **Summarize context / Undo** | Condense context sent to the AI without changing visible history. |
+| **Summarize / Undo summary** | Condense context sent to the AI without changing visible history. |
 | **Image** | Generate a scene illustration for any narrator message (12 styles in Settings). |
+| **Regenerate image** | Use ↻ on an attached image to replace it from its saved prompt with the model and style currently in Settings. |
 | **Export / Import** | Save or restore story, character, and world as JSON (Markdown export is read-only). |
 | **New game** | Clear the current story and its images. |
 
@@ -120,8 +121,14 @@ npm run start:electron # run desktop shell from source
 npm run dist:win       # build portable Windows zip in release/
 ```
 
-Built with SvelteKit, Svelte 5, TypeScript, and the Venice API. See [PHILOSOPHY.md](PHILOSOPHY.md) for design principles.
+Built with SvelteKit, Svelte 5, TypeScript, and the Venice API. See [PHILOSOPHY.md](PHILOSOPHY.md)
+for design principles, [ARCHITECTURE.md](ARCHITECTURE.md) for how the application is put together,
+and [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull-request rules.
 
 ## License
 
 [MIT](LICENSE)
+
+Third-party components bundled with the application are attributed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The spell-check dictionary and its notices are
+in `build-resources/dictionary/`.

@@ -23,15 +23,22 @@ function escapeRegExp(value: string): string {
 }
 
 /** All non-overlapping matches of `query` in `text`; empty query finds nothing. */
-export function findMatches(text: string, query: string): MatchRange[] {
+export function findMatches(
+	text: string,
+	query: string,
+	limit: number = MAX_MATCHES
+): MatchRange[] {
 	const needle = query.trim();
 	if (!needle || !text) return [];
+	const requested = Number.isFinite(limit) ? Math.trunc(limit) : MAX_MATCHES;
+	const budget = Math.max(0, Math.min(MAX_MATCHES, requested));
+	if (budget === 0) return [];
 	const pattern = new RegExp(escapeRegExp(needle), 'giu');
 	const matches: MatchRange[] = [];
 	for (const match of text.matchAll(pattern)) {
 		const start = match.index ?? 0;
 		matches.push({ start, end: start + match[0].length });
-		if (matches.length >= MAX_MATCHES) break;
+		if (matches.length >= budget) break;
 	}
 	return matches;
 }

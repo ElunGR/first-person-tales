@@ -59,7 +59,8 @@ export const POST = apiHandler(async ({ params, request }) => {
 				messageId: messageId!,
 				kind: 'image',
 				file: name,
-				sourceText: imagePrompt
+				sourceText: imagePrompt,
+				prompt: preparedText
 			});
 			attached = true;
 			return stateResponse();

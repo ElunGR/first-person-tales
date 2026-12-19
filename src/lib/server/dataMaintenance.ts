@@ -39,7 +39,11 @@ const PROFILE_CACHE_ENTRIES = [
 ];
 
 const INVALID_SETTINGS_RE = /^settings\.invalid-.*\.json$/;
-const TEMP_LEFTOVER_RES = [/^\..+\.tmp$/, /^\.game-import-[0-9a-f-]+\.tmp$/];
+const TEMP_LEFTOVER_RES = [
+	/^\..+\.tmp$/,
+	/^session\.[0-9a-f]+\.tmp$/,
+	/^\.game-import-[0-9a-f-]+\.tmp$/
+];
 
 function removePath(target: string, result: DataClearResult): void {
 	if (!fs.existsSync(target)) return;

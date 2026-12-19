@@ -43,3 +43,18 @@ export function isImageStyle(value: unknown): value is ImageStyle {
 export function imagePromptWithStyle(prompt: string, style: ImageStyle): string {
 	return style === 'none' ? prompt : `${prompt}\n\nStyle: ${style}`;
 }
+
+/**
+ * Recover the scene prompt from a previously stored provider prompt.
+ * Only the last suffix written by imagePromptWithStyle is removed, and only
+ * when it names a configured style: the rest of the text stays verbatim.
+ * Needed for media records saved before the base prompt was stored separately.
+ */
+export function imagePromptWithoutStyle(prompt: string): string {
+	const marker = '\n\nStyle: ';
+	const at = prompt.lastIndexOf(marker);
+	if (at < 0) return prompt;
+	const suffix = prompt.slice(at + marker.length);
+	if (suffix === 'none' || !isImageStyle(suffix)) return prompt;
+	return prompt.slice(0, at);
+}

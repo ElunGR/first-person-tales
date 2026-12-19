@@ -43,7 +43,10 @@ interface DescriptionPayload {
 }
 
 export interface ContextLabel {
+	/** Full sentence kept for tooltips and callers that need the whole phrase. */
 	text: string;
+	/** Compact value shown next to the `Last request` label in the status rail. */
+	value: string;
 	warning: boolean;
 	title: string;
 }
@@ -105,12 +108,10 @@ export class GamePageController {
 		const justSummarized = !!latest && latest.kind === 'branch';
 		const shouldRemind =
 			this.lastTokens !== null && this.lastTokens >= CONTEXT_REMINDER_TOKENS && !justSummarized;
+		const value = this.lastTokens === null ? '—' : `${TOKEN_NUMBER.format(this.lastTokens)} tokens`;
 		return {
-			text:
-				this.lastTokens === null
-					? 'Last request context: —'
-					: `Last request context: ${TOKEN_NUMBER.format(this.lastTokens)} tokens` +
-						(shouldRemind ? ' · summarization recommended' : ''),
+			text: `Last request context: ${value}` + (shouldRemind ? ' · summarization recommended' : ''),
+			value,
 			warning: shouldRemind,
 			title: shouldRemind
 				? `The ${TOKEN_NUMBER.format(CONTEXT_REMINDER_TOKENS)}-token threshold was reached. Summarization is manual only.`
@@ -822,6 +823,32 @@ export class GamePageController {
 		this.applyState(state);
 		this.mediaOpen = false;
 		toast('Image created');
+	}
+
+	/**
+	 * Ask the server to replace one attached image with a fresh generation of
+	 * its saved prompt. The server reads the current image model and style.
+	 */
+	async regenerateMedia(mediaId: string): Promise<void> {
+		const media = this.media.find((item) => item.id === mediaId);
+		if (!media) return;
+		const state = await this.runAbortable(
+			{
+				busy: 'Regenerating image…',
+				stopped: 'Generation stopped',
+				failed: 'Could not regenerate image'
+			},
+			(signal) => api<StatePayload>(`/media/${encodeURIComponent(mediaId)}/regenerate`, {
+				method: 'POST',
+				body: { message_id: media.message_id },
+				signal,
+				operationId: this.operationId
+			}),
+			{ reconcile: true }
+		);
+		if (state === null) return;
+		this.applyState(state);
+		toast('Image regenerated');
 	}
 
 	async deleteMedia(mediaId: string): Promise<void> {

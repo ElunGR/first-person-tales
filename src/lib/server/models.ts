@@ -9,7 +9,7 @@ import {
 	MAX_TEXT_INPUT_CHARS
 } from './config';
 import { NarratorParametersInputSchema } from './narratorParametersSchema';
-import { DEFAULT_TRANSLATION_LANGUAGE, TRANSLATION_LANGUAGES } from '$lib/translationLanguages';
+import { TRANSLATION_LANGUAGES } from '$lib/translationLanguages';
 import { IMAGE_STYLES } from '$lib/imageStyles';
 import { MAX_CHARACTER_DESCRIPTION_CHARS, MAX_WORLD_DESCRIPTION_CHARS } from '$lib/descriptions';
 import { MAX_IMAGE_PROMPT_CHARS, MAX_MEDIA_INSTRUCTION_CHARS } from '$lib/limits';
@@ -56,7 +56,13 @@ export const MediaRecordSchema = z.strictObject({
 	message_id: z.string(),
 	kind: z.enum(MEDIA_KINDS),
 	file: z.string(),
+	/** Full prompt sent to the provider, including the style suffix. */
 	source_text: z.string().default(''),
+	/**
+	 * Editable scene prompt without the style suffix. Optional so saves made
+	 * before image regeneration still load; those fall back to source_text.
+	 */
+	prompt: z.string().max(MAX_IMAGE_PROMPT_CHARS).optional(),
 	created_at: z.string().default('')
 });
 export type MediaRecord = z.infer<typeof MediaRecordSchema>;
@@ -99,7 +105,7 @@ export const MediaGenerateRequestSchema = z.strictObject({
 
 export const SettingsUpdateRequestSchema = z.strictObject({
 	narrator_parameters: NarratorParametersInputSchema.optional(),
-	translation_language: z.enum(TRANSLATION_LANGUAGES).default(DEFAULT_TRANSLATION_LANGUAGE),
+	translation_language: z.enum(TRANSLATION_LANGUAGES).optional(),
 	image_style: z.enum(IMAGE_STYLES).optional(),
 	text_model: z.string().optional(),
 	image_model: z.string().optional(),

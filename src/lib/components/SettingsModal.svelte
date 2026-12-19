@@ -274,7 +274,7 @@
 						{/if}</label>
 				</div>
 				<div class="row">
-					<button class="ghost" type="button" disabled={busy} onclick={() => onRefreshModels(formValues())}
+					<button class="ghost" type="button" disabled={busy || hasProblems} onclick={() => onRefreshModels(formValues())}
 						>Refresh models</button
 					><span id="modelStatus" class="field-note">{modelStatus}</span>
 				</div>

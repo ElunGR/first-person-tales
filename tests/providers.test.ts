@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateToFile, ImageGenError } from '../src/lib/server/imageGen';
-import { imagePromptWithStyle } from '../src/lib/imageStyles';
+import { imagePromptWithStyle, imagePromptWithoutStyle } from '../src/lib/imageStyles';
 import { LLMClient, LLMError, parseUsage } from '../src/lib/server/llm';
 import { imagesDir } from '../src/lib/server/paths';
 import {
@@ -190,6 +190,20 @@ describe('Venice requests and catalog', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
+	it('cancels a retry backoff immediately when the operation is stopped', async () => {
+		const controller = new AbortController();
+		const fetchMock = vi.fn(async () => {
+			controller.abort();
+			return new Response('', { status: 429, headers: { 'Retry-After': '30' } });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(
+			veniceRequest('POST', 'https://example.invalid', { json: {}, signal: controller.signal })
+		).rejects.toMatchObject({ name: 'AbortError' });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it('normalizes catalog metadata and caches it for the narrator client', async () => {
 		const payload = {
 			data: [{
@@ -283,5 +297,14 @@ describe('image generation', () => {
 	it('appends the selected style once and leaves none unchanged', () => {
 		expect(imagePromptWithStyle('A bridge.', 'none')).toBe('A bridge.');
 		expect(imagePromptWithStyle('A bridge.', 'anime')).toBe('A bridge.\n\nStyle: anime');
+	});
+
+	it('recovers only the style suffix the generator appended', () => {
+		expect(imagePromptWithoutStyle(imagePromptWithStyle('A bridge.', 'cinematic'))).toBe('A bridge.');
+		expect(imagePromptWithoutStyle('A bridge.\n\nStyle: none')).toBe('A bridge.\n\nStyle: none');
+		expect(imagePromptWithoutStyle('A bridge.\n\nStyle: unknown')).toBe('A bridge.\n\nStyle: unknown');
+		expect(imagePromptWithoutStyle('A bridge.\n\nStyle: anime\n\nStyle: manga')).toBe('A bridge.\n\nStyle: anime');
+		expect(imagePromptWithoutStyle('Use a Style: anime look')).toBe('Use a Style: anime look');
+		expect(imagePromptWithoutStyle('')).toBe('');
 	});
 });

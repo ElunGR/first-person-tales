@@ -56,6 +56,11 @@ describe('story search', () => {
 		const matches = findMatches('a'.repeat(MAX_MATCHES + 50), 'a');
 		expect(matches).toHaveLength(MAX_MATCHES);
 	});
+
+	it('honours a smaller remaining budget shared across text nodes', () => {
+		expect(findMatches('a'.repeat(50), 'a', 3)).toHaveLength(3);
+		expect(findMatches('a'.repeat(50), 'a', 0)).toEqual([]);
+	});
 });
 
 describe('find counter label', () => {

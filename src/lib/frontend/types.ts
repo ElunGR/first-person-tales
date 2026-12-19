@@ -15,7 +15,10 @@ export interface MediaRecord {
 	message_id: string;
 	kind: 'image';
 	file: string;
+	/** Full prompt sent to the provider, including the style suffix. */
 	source_text?: string;
+	/** Saved scene prompt without the style suffix, when the server has it. */
+	prompt?: string;
 	created_at?: string;
 }
 

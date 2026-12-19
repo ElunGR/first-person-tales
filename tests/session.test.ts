@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_TEXT_INPUT_CHARS } from '../src/lib/server/config';
 import { newMessage } from '../src/lib/server/models';
 import { backupsDir, imagesDir, sessionPath } from '../src/lib/server/paths';
 import {
@@ -73,6 +74,15 @@ describe('session persistence', () => {
 		expect(() => session.updateMessage(0, 'after')).toThrow('disk full');
 		expect(session.messages[0].content).toBe('before');
 		expect(fs.readFileSync(sessionPath(), 'utf-8')).toBe(before);
+	});
+
+	it('refuses to write a session that the loader would reject', () => {
+		const session = new Session({
+			messages: [newMessage({ role: 'assistant', content: 'x'.repeat(MAX_TEXT_INPUT_CHARS + 1) })]
+		});
+
+		expect(() => session.save()).toThrow('The game state is invalid and was not saved');
+		expect(fs.existsSync(sessionPath())).toBe(false);
 	});
 
 	it('truncate removes the tail, attached media and stale checkpoints', () => {

@@ -8,7 +8,7 @@
  * live outside the DOM, need no cleanup per node and survive re-renders; they
  * only have to be rebuilt when the text changes.
  */
-import { findMatches } from './find';
+import { MAX_MATCHES, findMatches } from './find';
 
 const MATCH_HIGHLIGHT = 'fpt-find-match';
 const ACTIVE_HIGHLIGHT = 'fpt-find-active';
@@ -105,7 +105,9 @@ export class HistoryFind {
 		const ranges: Range[] = [];
 		if (this.open && this.query.trim() && this.#container) {
 			for (const node of textNodes(this.#container)) {
-				for (const match of findMatches(node.data, this.query)) {
+				const remaining = MAX_MATCHES - ranges.length;
+				if (remaining <= 0) break;
+				for (const match of findMatches(node.data, this.query, remaining)) {
 					const range = document.createRange();
 					range.setStart(node, match.start);
 					range.setEnd(node, match.end);
