@@ -109,6 +109,10 @@ Additional model-supported parameters (e.g., `presence_penalty`, `frequency_pena
 - **Cannot save API key:** Ensure the game folder is writable (Windows build), or that your OS keychain is unlocked (from source).
 - **Moved `data/key.bin` to another PC:** Re-enter the API key in Settings (keys are bound to the Windows user account).
 
+## Known issues
+
+- **Hidden reasoning effort (2.2.0):** after **Refresh models**, for models whose catalog advertises reasoning-effort support, the app silently adds a `reasoning: { effort: ... }` field to narrator requests (choosing `high` when available) and can override a `reasoning` parameter set in **Settings → Narrator parameters**. The choice is kept in an in-memory catalog cache, so the same turn can be sent differently before and after a refresh, affecting latency and token usage. A fix is planned for the next patch release, **2.2.1**, tentatively next week: `reasoning_effort` will become an ordinary editable narrator parameter, and the automatic injection will be removed.
+
 ## Development
 
 ```bash
