@@ -73,6 +73,10 @@ describe('desktop route', () => {
 		fs.writeFileSync(path.join(dataDir(), '.p', 'Cache', 'data_0'), 'cache');
 		fs.writeFileSync(path.join(dataDir(), '.hidden.tmp'), 'temp');
 		fs.writeFileSync(path.join(dataDir(), 'session.deadbeef.tmp'), 'temp');
+		fs.writeFileSync(path.join(dataDir(), 'key.bin.deadbeefcafe.tmp'), 'temp');
+		fs.writeFileSync(path.join(dataDir(), 'key.bin'), 'encrypted-key');
+		fs.writeFileSync(path.join(dataDir(), 'window.json.4242.tmp'), 'temp');
+		fs.writeFileSync(path.join(dataDir(), 'window.json'), '{"width":1000,"height":700}');
 
 		const { POST } = await import('../src/routes/desktop/+server');
 		const response = await POST(desktopEvent({ action: 'clear-data', mode: 'service' }));
@@ -86,12 +90,16 @@ describe('desktop route', () => {
 		expect(fs.existsSync(path.join(dataDir(), '.p', 'Cache'))).toBe(false);
 		expect(fs.existsSync(path.join(dataDir(), '.hidden.tmp'))).toBe(false);
 		expect(fs.existsSync(path.join(dataDir(), 'session.deadbeef.tmp'))).toBe(false);
+		expect(fs.existsSync(path.join(dataDir(), 'key.bin.deadbeefcafe.tmp'))).toBe(false);
+		expect(fs.existsSync(path.join(dataDir(), 'window.json.4242.tmp'))).toBe(false);
+		expect(fs.existsSync(path.join(dataDir(), 'key.bin'))).toBe(true);
+		expect(fs.existsSync(path.join(dataDir(), 'window.json'))).toBe(true);
 		expect(fs.existsSync(sessionPath())).toBe(true);
 		expect(getSession().messages).toHaveLength(1);
 	});
 
 	it('waits for an active session mutation before clearing data', async () => {
-		const { sessionLock } = await import('../src/lib/server/lock');
+		const { sessionLock } = await import('../src/lib/server/mutex');
 		let release!: () => void;
 		const hold = sessionLock.runExclusive(
 			() => new Promise<void>((resolve) => { release = resolve; })

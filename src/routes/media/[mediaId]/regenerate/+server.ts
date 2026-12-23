@@ -1,16 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { json } from '@sveltejs/kit';
 import { apiHandler, parseOptionalBody, stateResponse } from '$lib/server/api';
-import { HttpError, isAbortError } from '$lib/server/http';
-import { generateToFile, ImageGenError } from '$lib/server/imageGen';
+import { HttpError } from '$lib/server/http';
 import { imagePromptWithStyle, imagePromptWithoutStyle } from '$lib/imageStyles';
-import { sessionLock } from '$lib/server/lock';
-import { unmarkMediaFilePending } from '$lib/server/mediaIo';
+import { sessionLock } from '$lib/server/mutex';
+import { generateImageForRoute, releaseGeneratedImage } from '$lib/server/mediaOperation';
 import { MessageTargetSchema } from '$lib/server/models';
-import { registerOperation, unregisterOperation } from '$lib/server/operations';
-import { imagesDir } from '$lib/server/paths';
-import { ProviderError } from '$lib/server/providerApi';
 import { getSession } from '$lib/server/session';
 import { loadSettings } from '$lib/server/settings';
 
@@ -43,21 +37,7 @@ export const POST = apiHandler(async ({ params, request }) => {
 	// Read settings synchronously before generateToFile reads the same settings
 	// for the model, so one request uses one settings snapshot.
 	const imagePrompt = imagePromptWithStyle(basePrompt, loadSettings().image_style);
-	const controller = registerOperation(operationId);
-	let name: string;
-	try {
-		try {
-			name = await generateToFile(imagePrompt, { signal: controller?.signal });
-		} catch (exc) {
-			if (isAbortError(exc)) throw new HttpError(499, 'operation cancelled');
-			if (exc instanceof ProviderError || exc instanceof ImageGenError) {
-				throw new HttpError(502, exc.message);
-			}
-			throw exc;
-		}
-	} finally {
-		unregisterOperation(operationId, controller);
-	}
+	const name = await generateImageForRoute(operationId, imagePrompt);
 	let replaced = false;
 	try {
 		const state = await sessionLock.runExclusive(() => {
@@ -76,14 +56,6 @@ export const POST = apiHandler(async ({ params, request }) => {
 		});
 		return json(state);
 	} finally {
-		if (!replaced) {
-			const orphan = path.join(imagesDir(), path.basename(name));
-			try {
-				fs.unlinkSync(orphan);
-			} catch {
-				// Already gone.
-			}
-		}
-		unmarkMediaFilePending(name);
+		releaseGeneratedImage(name, replaced);
 	}
 });

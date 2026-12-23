@@ -6,6 +6,7 @@ import { backupsDir, dataDir, imagesDir } from './paths';
 import { utcStamp } from './time';
 import { pendingMediaFiles } from './mediaIo';
 import { writeFileAtomic } from './fsAtomic';
+import { recordWarning } from './diagnostics';
 
 const BACKUP_KEEP = 5;
 const BACKUP_RE = /^session\..*\.json$/;
@@ -39,18 +40,16 @@ export function recreateSessionDirectories(): void {
 }
 
 function backupSortKey(filePath: string): string {
+	const name = path.basename(filePath);
 	const match = BACKUP_TIMESTAMP_RE.exec(path.basename(filePath));
 	if (match) {
-		const fraction = (match[2] + '000000000').slice(0, 9);
-		return `${match[1]}${fraction}Z|${path.basename(filePath)}`;
+		const fraction = (match[2] + '000000').slice(0, 6);
+		return `${match[1]}${fraction}Z|${name}`;
 	}
 	try {
-		const iso = fs.statSync(filePath).mtime.toISOString();
-		const head = iso.slice(0, 19).replace(/[-:]/g, '');
-		const fraction = (iso.slice(20, 23) + '000').slice(0, 6);
-		return `${head}${fraction}000Z|${path.basename(filePath)}`;
+		return `${utcStamp(fs.statSync(filePath).mtime)}|${name}`;
 	} catch {
-		return `|${path.basename(filePath)}`;
+		return `|${name}`;
 	}
 }
 
@@ -77,7 +76,7 @@ export function cleanupInvalidSaveBackups(keep: number = BACKUP_KEEP): string[] 
 			fs.unlinkSync(backupPath);
 			removed.push(path.basename(backupPath));
 		} catch (exc) {
-			console.warn(`Could not remove old session backup ${backupPath}: ${exc}`);
+			recordWarning(`Could not remove old session backup ${backupPath}: ${exc}`);
 		}
 	}
 	return removed;
@@ -97,10 +96,10 @@ export function backupInvalidSave(
 		backup = path.join(directory, `session.${kind}-${stamp}.json`);
 		fs.copyFileSync(target, backup);
 	} catch (exc) {
-		console.warn(`Could not backup invalid save ${target}: ${exc}`);
+		recordWarning(`Could not backup invalid save ${target}: ${exc}`);
 		return null;
 	}
-	console.warn(`Invalid save backed up to ${backup} (${reason})`);
+	recordWarning(`Invalid save backed up to ${backup} (${reason})`);
 	return backup;
 }
 

@@ -56,16 +56,17 @@ points at the latest branch. Undo removes that branch and every later message.
 | Path | Contents |
 |---|---|
 | `data/session.json` | Story, summary state, media records, last prompt-token count |
-| `data/settings.json` | Models, narrator parameters, translation language, image style |
+| `data/settings.json` | Models, narrator parameters (plus an internal defaults-version marker), translation language, image style |
 | `data/images/` | Generated PNG/JPEG files |
 | `data/backups/` | Invalid-save copies and pre-import backups |
 | `data/game-import.pending.json` | Undo journal for an in-progress import |
 | `data/key.bin` | Desktop API-key ciphertext (`safeStorage`) |
-| `data/logs/`, `data/diagnostics.log` | Desktop log and metadata-only failure journal |
+| `data/logs/`, `data/diagnostics.log` | Desktop log and metadata-only failure/warning journal |
 | `data/.p/` | Chromium profile (cache, dictionaries, renderer state) |
 
 Limits: 50 000 characters per message, 10 000 per character description, 30 000 per world, 10 000
-per image prompt, 1 000 per image instruction. API keys never enter settings, exports, or logs.
+per image prompt (the prepared prompt is truncated to the same limit), 1 000 per image instruction.
+API keys never enter settings, exports, or logs.
 
 Export JSON (`version: 2`) contains messages, summaries, token count and descriptions; images,
 settings and keys are excluded. Import validates first, writes a pre-import backup and an undo
@@ -83,8 +84,10 @@ substitution; missing placeholders stay as text.
 connection leaves a paid outcome unknown. `finish_reason: length` is reported with the name of the
 limit parameter. `veniceRequest()` retries an explicit 429, and 500/503 only for GET reads; it never
 retries a timeout or interrupted POST. The model catalog is cached in memory for capabilities and
-pricing metadata. Narrator parameters are a free name/value dictionary; `model`, `messages`, and
-`stream` are reserved.
+pricing metadata. Narrator parameters are a free name/value dictionary sent to the provider as
+written; `model`, `messages`, and `stream` are reserved. The initial rows are `temperature`, `top_p`,
+`max_completion_tokens`, and `reasoning_effort` (`high`). The saved dictionary is authoritative:
+changing or deleting any row — including a default row — changes what the next request carries.
 
 API key order: `VENICE_API_KEY`; packaged desktop `data/key.bin` encrypted with Electron
 `safeStorage` (Linux `basic_text` refused); source launchers use the OS credential store under
@@ -135,7 +138,8 @@ Chromium profile in `data/.p`, and stops the server when the window closes. The 
 isolation and sandboxing, no Node integration, and no packaged DevTools; navigation leaves the local
 origin only through the system browser. The portable zip keeps data beside the executable and
 includes `LICENSE`, `THIRD_PARTY_NOTICES.md`, `prompts.yaml`, the en-US dictionary with its notices,
-and Electron/Chromium license files.
+and Electron/Chromium license files. Renderer permission requests are denied by default. The
+verification-only smoke script lives in `electron/smoke.cjs`, outside the main entry point.
 
 The server has no login token: loopback binding and the Origin check are the trust boundary, so it
 must not be exposed to a network. Provider errors are reduced to HTTP categories; story text, keys

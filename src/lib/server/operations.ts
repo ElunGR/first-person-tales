@@ -1,8 +1,7 @@
 /**
- * Cancellable-operation registry mirroring the X-Operation-ID handling in
- * backend/main.py. Each registered operation owns an AbortController; a
- * DELETE /operations/{id} aborts it (the route answers 499), and already
- * cancelled IDs pre-abort late registrations.
+ * Cancellable-operation registry for X-Operation-ID. Each registered operation
+ * owns an AbortController; DELETE /operations/{id} aborts it (the route answers
+ * 499), and already cancelled IDs pre-abort late registrations.
  */
 
 const CANCELLED_DISCARD_SECONDS = 30;

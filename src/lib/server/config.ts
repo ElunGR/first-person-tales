@@ -1,6 +1,5 @@
 /**
  * Small process-wide defaults; product settings live in data/settings.json.
- * Port of backend/config.py.
  */
 
 import packageInfo from '../../../package.json';

@@ -48,4 +48,4 @@ function createLogger(file) {
 	};
 }
 
-module.exports = { createLogger, MAX_LOG_BYTES };
+module.exports = { createLogger };

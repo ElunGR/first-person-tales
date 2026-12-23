@@ -4,6 +4,7 @@ import YAML from 'yaml';
 import { localPromptsPath, promptsPath } from './paths';
 import { assertNoPendingGameImport } from './gameImportTransaction';
 import { writeFileAtomic } from './fsAtomic';
+import { HttpError } from './http';
 
 const PROMPTS_NAME = 'prompts.yaml';
 const LOCAL_PROMPTS_NAME = 'prompts.local.yaml';
@@ -21,34 +22,35 @@ function loadRaw(filePath: string, fileName: string, optional = false): Record<s
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
 			if (optional) return {};
-			throw new Error(`Missing ${fileName}`);
+			throw new HttpError(500, `Missing ${fileName}`);
 		}
 		// Do not substitute public defaults or echo private text after access errors.
-		throw new Error(`Could not read ${fileName}`);
+		throw new HttpError(500, `Could not read ${fileName}`);
 	}
 	const data: unknown = YAML.parse(text) ?? {};
 	if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-		throw new Error(`${fileName} must be a mapping of name -> text`);
+		throw new HttpError(500, `${fileName} must be a mapping of name -> text`);
 	}
 	return data as Record<string, unknown>;
 }
 
 function validateLocalDescriptions(local: Record<string, unknown>): void {
 	if ('player_character' in local) {
-		throw new Error(
+		throw new HttpError(
+			500,
 			`${LOCAL_PROMPTS_NAME} uses the old player_character format. ` +
-				`Copy your character and world descriptions, delete ${LOCAL_PROMPTS_NAME}, ` +
-				'run npm run build, and restart the app.'
+				`Replace it with ${PLAYER_DESCRIPTION_KEY} and ${WORLD_DESCRIPTION_KEY}, then try again.`
 		);
 	}
 	for (const [key, value] of Object.entries(local)) {
 		if (!(LOCAL_DESCRIPTION_KEYS as readonly string[]).includes(key)) {
-			throw new Error(
+			throw new HttpError(
+				500,
 				`${LOCAL_PROMPTS_NAME} may only override ${PLAYER_DESCRIPTION_KEY} and ${WORLD_DESCRIPTION_KEY}`
 			);
 		}
 		if (typeof value !== 'string') {
-			throw new Error(`${LOCAL_PROMPTS_NAME} value ${key} must be text`);
+			throw new HttpError(500, `${LOCAL_PROMPTS_NAME} value ${key} must be text`);
 		}
 	}
 }
@@ -59,7 +61,7 @@ function fileSignature(filePath: string): string {
 		return `${filePath}:${stats.mtimeMs}:${stats.size}`;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return `${filePath}:missing`;
-		throw new Error('Could not check prompt file access');
+		throw new HttpError(500, 'Could not check prompt file access');
 	}
 }
 
@@ -87,7 +89,7 @@ export function loadPrompts(force = false): Map<string, string> {
 /** Return a single required prompt by name. */
 export function getPrompt(name: string): string {
 	const value = loadPrompts().get(name);
-	if (value === undefined) throw new Error(`prompt not found: ${name}`);
+	if (value === undefined) throw new HttpError(500, `prompt not found: ${name}`);
 	return value;
 }
 
@@ -105,7 +107,7 @@ export function formatPrompt(name: string, kwargs: Record<string, unknown>): str
 
 export function getPlayerCharacterDescription(): string {
 	const content = getPrompt(PLAYER_DESCRIPTION_KEY);
-	if (!content.trim()) throw new Error('player character description is empty');
+	if (!content.trim()) throw new HttpError(500, 'player character description is empty');
 	return content;
 }
 
@@ -168,7 +170,7 @@ function saveDescription(key: (typeof LOCAL_DESCRIPTION_KEYS)[number], content: 
 }
 
 export function savePlayerCharacterDescription(content: string): string {
-	if (!content.trim()) throw new Error('Character must not be empty');
+	if (!content.trim()) throw new HttpError(400, 'Character must not be empty');
 	return saveDescription(PLAYER_DESCRIPTION_KEY, content);
 }
 
@@ -178,7 +180,7 @@ export function saveWorldDescription(content: string): string {
 
 /** Replace both editable descriptions, including an explicit empty world. */
 export function serializeGameDescriptions(character: string, world: string): string {
-	if (!character.trim()) throw new Error('Character must not be empty');
+	if (!character.trim()) throw new HttpError(400, 'Character must not be empty');
 	return YAML.stringify({
 		[PLAYER_DESCRIPTION_KEY]: character,
 		[WORLD_DESCRIPTION_KEY]: world.trim() ? world : ''

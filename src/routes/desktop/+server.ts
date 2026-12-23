@@ -5,7 +5,7 @@ import { APPLICATION_VERSION, rootDir } from '$lib/server/config';
 import { clearGameData, clearServiceData } from '$lib/server/dataMaintenance';
 import { desktopBridge, isDesktopApp } from '$lib/server/desktop';
 import { HttpError } from '$lib/server/http';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { dataDir } from '$lib/server/paths';
 
 const DesktopActionSchema = z.strictObject({

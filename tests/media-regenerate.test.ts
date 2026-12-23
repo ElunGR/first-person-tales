@@ -9,7 +9,7 @@ import { imagesDir } from '../src/lib/server/paths';
 import { clearModelCapabilitiesForTests } from '../src/lib/server/providerApi';
 import { cancelOperation, resetOperationsForTests } from '../src/lib/server/operations';
 import { getSession, Session, setSession } from '../src/lib/server/session';
-import { defaultSettings, loadSettings, resetSettingsStateForTests, saveSettings } from '../src/lib/server/settings';
+import { defaultSettings, loadSettings, resetSettingsState, saveSettings } from '../src/lib/server/settings';
 import type { ImageStyle } from '../src/lib/imageStyles';
 import { useTempDataDir, useTempPromptRoot } from './helpers';
 
@@ -83,7 +83,7 @@ beforeEach(async () => {
 afterEach(() => {
 	resetOperationsForTests();
 	clearModelCapabilitiesForTests();
-	resetSettingsStateForTests();
+	resetSettingsState();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });

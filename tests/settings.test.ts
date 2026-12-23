@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CredentialStore } from '../src/lib/server/keyring';
 import {
 	deleteApiKey,
 	getApiKey,
@@ -14,25 +13,11 @@ import { dataDir } from '../src/lib/server/paths';
 import {
 	loadSettings,
 	publicSettings,
-	resetSettingsStateForTests,
+	resetSettingsState,
 	saveSettings,
 	settingsPath
 } from '../src/lib/server/settings';
-import { useTempDataDir } from './helpers';
-
-class FakeStore implements CredentialStore {
-	private store = new Map<string, string>();
-	getPassword(account: string): Promise<string | null> {
-		return Promise.resolve(this.store.get(account) ?? null);
-	}
-	setPassword(account: string, password: string): Promise<void> {
-		this.store.set(account, password);
-		return Promise.resolve();
-	}
-	deletePassword(account: string): Promise<boolean> {
-		return Promise.resolve(this.store.delete(account));
-	}
-}
+import { MemoryCredentialStore, useTempDataDir } from './helpers';
 
 useTempDataDir();
 
@@ -43,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 	setCredentialStoreForTests(undefined);
-	resetSettingsStateForTests();
+	resetSettingsState();
 	vi.unstubAllEnvs();
 });
 
@@ -61,7 +46,8 @@ describe('settings recovery', () => {
 		expect(settings.narrator_parameters).toEqual({
 			temperature: 1,
 			top_p: 0.95,
-			max_completion_tokens: 8000
+			max_completion_tokens: 8000,
+			reasoning_effort: 'high'
 		});
 		expect(settings.translation_language).toBe('Russian');
 		expect(settings.image_style).toBe('none');
@@ -80,6 +66,41 @@ describe('settings recovery', () => {
 			.filter((name) => name.startsWith('settings.invalid-'));
 		expect(quarantined.length).toBe(1);
 		expect(fs.existsSync(settingsPath())).toBe(false);
+	});
+
+	it('does not quarantine settings when reading the file fails transiently', () => {
+		fs.mkdirSync(dataDir(), { recursive: true });
+		fs.writeFileSync(settingsPath(), JSON.stringify({
+			image_style: 'anime',
+			narrator_parameters: { reasoning_effort: 'low' },
+			narrator_parameters_version: 2
+		}));
+		const original = fs.readFileSync;
+		const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((
+			target: Parameters<typeof fs.readFileSync>[0],
+			options?: Parameters<typeof fs.readFileSync>[1]
+		) => {
+			if (String(target) === settingsPath()) {
+				const error = new Error('resource busy') as NodeJS.ErrnoException;
+				error.code = 'EBUSY';
+				throw error;
+			}
+			return original.call(fs, target, options as never);
+		}) as typeof fs.readFileSync);
+
+		try {
+			const loaded = loadSettings();
+			expect(loaded.image_style).toBe('none');
+			expect(loaded.narrator_parameters.reasoning_effort).toBe('high');
+			expect(fs.existsSync(settingsPath())).toBe(true);
+			expect(fs.readdirSync(dataDir()).filter((name) => name.startsWith('settings.invalid-'))).toEqual([]);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(loadSettings()).toMatchObject({
+			image_style: 'anime',
+			narrator_parameters: { reasoning_effort: 'low' }
+		});
 	});
 
 	it('still reports a configured environment key after settings recovery', async () => {
@@ -136,20 +157,25 @@ describe('settings recovery', () => {
 		const settings = loadSettings();
 		settings.text_model = 'llama';
 		settings.image_model = 'flux';
-		settings.narrator_parameters = { temperature: 1.1, max_completion_tokens: 8000, top_k: 40 };
+		settings.narrator_parameters = {
+			temperature: 1.1,
+			max_completion_tokens: 8000,
+			top_k: 40,
+			reasoning_effort: 'low'
+		};
 		settings.translation_language = 'Korean';
 		settings.image_style = 'anime';
 		saveSettings(settings);
-		resetSettingsStateForTests();
+		resetSettingsState();
 
 		const reloaded = loadSettings();
 		expect(reloaded.text_model).toBe('llama');
 		expect(reloaded.image_model).toBe('flux');
 		expect(reloaded.narrator_parameters).toEqual({
 			temperature: 1.1,
-			top_p: 0.95,
 			max_completion_tokens: 8000,
-			top_k: 40
+			top_k: 40,
+			reasoning_effort: 'low'
 		});
 		expect(reloaded.translation_language).toBe('Korean');
 		expect(reloaded.image_style).toBe('anime');
@@ -190,7 +216,7 @@ describe('image style settings', () => {
 
 		expect(result.status).toBe(200);
 		expect((await result.json()).image_style).toBe('watercolor');
-		resetSettingsStateForTests();
+		resetSettingsState();
 		expect(loadSettings().image_style).toBe('watercolor');
 		const fetched = await GET({} as never);
 		expect((await fetched.json()).image_style).toBe('watercolor');
@@ -234,9 +260,49 @@ describe('image style settings', () => {
 	});
 });
 
+describe('reasoning effort as a narrator parameter', () => {
+	it('is a default editable row that can be changed and deleted like any other parameter', async () => {
+		const { PUT, GET } = await import('../src/routes/settings/+server');
+		expect(loadSettings().narrator_parameters.reasoning_effort).toBe('high');
+		const changed = await PUT({
+			request: settingsRequest({
+				narrator_parameters: { ...loadSettings().narrator_parameters, reasoning_effort: 'low' }
+			})
+		} as never);
+		expect(changed.status).toBe(200);
+		expect((await changed.json()).narrator_parameters.reasoning_effort).toBe('low');
+		expect((await (await GET({} as never)).json()).narrator_parameters.reasoning_effort).toBe('low');
+
+		const without = { ...loadSettings().narrator_parameters } as Record<string, unknown>;
+		delete without.reasoning_effort;
+		const removed = await PUT({ request: settingsRequest({ narrator_parameters: without }) } as never);
+		expect(removed.status).toBe(200);
+		expect((await removed.json()).narrator_parameters).not.toHaveProperty('reasoning_effort');
+		resetSettingsState();
+		expect(loadSettings().narrator_parameters).not.toHaveProperty('reasoning_effort');
+		expect(loadSettings().narrator_parameters.temperature).toBe(1);
+	});
+
+	it('seeds new defaults into an older settings file once and keeps a later deletion deleted', () => {
+		fs.mkdirSync(dataDir(), { recursive: true });
+		fs.writeFileSync(settingsPath(), JSON.stringify({
+			text_model: 'kept-model',
+			narrator_parameters: { temperature: 1, top_p: 0.95, max_completion_tokens: 8000 }
+		}));
+
+		const migrated = loadSettings();
+		expect(migrated.text_model).toBe('kept-model');
+		expect(migrated.narrator_parameters.reasoning_effort).toBe('high');
+		migrated.narrator_parameters = { temperature: 1, top_p: 0.95, max_completion_tokens: 8000 };
+		saveSettings(migrated);
+		resetSettingsState();
+		expect(loadSettings().narrator_parameters).not.toHaveProperty('reasoning_effort');
+	});
+});
+
 describe('keyring status handling', () => {
 	it('reports keychain when a key is stored', async () => {
-		setCredentialStoreForTests(new FakeStore());
+		setCredentialStoreForTests(new MemoryCredentialStore());
 		await setApiKey('secret-key');
 
 		expect(await getApiKeyStatus()).toBe('keychain');
@@ -247,7 +313,7 @@ describe('keyring status handling', () => {
 	});
 
 	it('reports absent when no key is stored', async () => {
-		setCredentialStoreForTests(new FakeStore());
+		setCredentialStoreForTests(new MemoryCredentialStore());
 		expect(await getApiKeyStatus()).toBe('absent');
 		const published = await publicSettings();
 		expect(published['key_configured']).toBe(false);
@@ -268,7 +334,7 @@ describe('keyring status handling', () => {
 	});
 
 	it('delete removes a stored key', async () => {
-		setCredentialStoreForTests(new FakeStore());
+		setCredentialStoreForTests(new MemoryCredentialStore());
 		await setApiKey('secret-key');
 		expect(await deleteApiKey()).toBe(true);
 		expect(await getApiKeyStatus()).toBe('absent');
@@ -276,13 +342,13 @@ describe('keyring status handling', () => {
 	});
 
 	it('blank key is not stored', async () => {
-		setCredentialStoreForTests(new FakeStore());
+		setCredentialStoreForTests(new MemoryCredentialStore());
 		expect(await setApiKey('   ')).toBe(false);
 		expect(await getApiKeyStatus()).toBe('absent');
 	});
 
 	it('gives the read-only environment key highest priority', async () => {
-		setCredentialStoreForTests(new FakeStore());
+		setCredentialStoreForTests(new MemoryCredentialStore());
 		await setApiKey('stored-secret');
 		vi.stubEnv('VENICE_API_KEY', ' environment-secret ');
 
@@ -295,7 +361,7 @@ describe('keyring status handling', () => {
 
 describe('settings route concurrency', () => {
 	it('serializes a delayed credential save with later style updates and reads', async () => {
-		const credentials = new FakeStore();
+		const credentials = new MemoryCredentialStore();
 		let releaseKey!: () => void;
 		let keyStarted!: () => void;
 		const started = new Promise<void>((resolve) => { keyStarted = resolve; });
@@ -316,7 +382,7 @@ describe('settings route concurrency', () => {
 		await started;
 		let laterCompleted = false;
 		const secondRequest = settingsRequest({ image_model: 'later-image', image_style: 'watercolor' });
-		const parsed = vi.spyOn(secondRequest, 'json');
+		const parsed = vi.spyOn(secondRequest, 'text');
 		const second = Promise.resolve(PUT({ request: secondRequest } as never))
 			.then((result) => { laterCompleted = true; return result; });
 		try {
@@ -376,12 +442,10 @@ describe('settings route credential policy', () => {
 		expect(response.status).toBe(200);
 		const published = (await response.json()) as Record<string, unknown>;
 		expect(published['narrator_parameters']).toMatchObject({ temperature: 1.2, top_k: 40 });
-		resetSettingsStateForTests();
+		resetSettingsState();
 		expect(loadSettings().narrator_parameters).toEqual({
 			temperature: 1.2,
-			top_p: 0.95,
-			top_k: 40,
-			max_completion_tokens: 8000
+			top_k: 40
 		});
 		expect(published['key_source']).toBe('environment');
 		expect(published['key_configured']).toBe(true);
@@ -404,13 +468,11 @@ describe('narrator parameter route policy', () => {
 			top_k: 40,
 			stop: ['###']
 		});
-		resetSettingsStateForTests();
+		resetSettingsState();
 		expect(loadSettings().narrator_parameters).toEqual({
 			temperature: 0.9,
-			top_p: 0.95,
 			top_k: 40,
-			stop: ['###'],
-			max_completion_tokens: 8000
+			stop: ['###']
 		});
 
 		const older = await putNarratorParameters({ image_style: 'anime' });
@@ -422,14 +484,13 @@ describe('narrator parameter route policy', () => {
 		});
 	});
 
-	it('stores the shipped defaults, so clearing the dictionary brings them back', async () => {
+	it('keeps an explicitly cleared dictionary empty, so deleted defaults stay deleted', async () => {
 		await putNarratorParameters({ narrator_parameters: { temperature: 1.4 } });
 		const cleared = await putNarratorParameters({ narrator_parameters: {} });
 		expect(cleared.status).toBe(200);
-		const defaults = { temperature: 1, top_p: 0.95, max_completion_tokens: 8000 };
-		expect((await cleared.json()).narrator_parameters).toEqual(defaults);
-		resetSettingsStateForTests();
-		expect(loadSettings().narrator_parameters).toEqual(defaults);
+		expect((await cleared.json()).narrator_parameters).toEqual({});
+		resetSettingsState();
+		expect(loadSettings().narrator_parameters).toEqual({});
 	});
 
 	it.each([
@@ -440,11 +501,12 @@ describe('narrator parameter route policy', () => {
 	])('rejects %s before anything is saved', async (_label, parameters) => {
 		const response = await putNarratorParameters({ narrator_parameters: parameters });
 		expect(response.status).toBe(422);
-		resetSettingsStateForTests();
+		resetSettingsState();
 		expect(loadSettings().narrator_parameters).toEqual({
 			temperature: 1,
 			top_p: 0.95,
-			max_completion_tokens: 8000
+			max_completion_tokens: 8000,
+			reasoning_effort: 'high'
 		});
 	});
 

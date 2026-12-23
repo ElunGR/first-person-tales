@@ -4,7 +4,7 @@ import { apiHandler, stateResponse } from '$lib/server/api';
 import { chat } from '$lib/server/game';
 import { HttpError } from '$lib/server/http';
 import { runLlmOperation } from '$lib/server/llmOperation';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { ChatRequestSchema } from '$lib/server/models';
 import { getSession } from '$lib/server/session';
 

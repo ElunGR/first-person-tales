@@ -1,7 +1,6 @@
 /**
  * Game orchestration: narrator chat, branch summary, and explicit utilities.
- * Port of backend/game.py. LLM clients are always injected so routes and
- * tests control the exact client instance.
+ * LLM clients are always injected so routes and tests control the exact client.
  */
 import crypto from 'node:crypto';
 import {
@@ -17,6 +16,7 @@ import { composeRoleplayContext, formatPrompt, getPrompt } from './prompts';
 import { cleanupUnreferencedMediaFiles, type Session } from './session';
 import { loadSettings, type AppSettings } from './settings';
 import { utcNowIso } from './time';
+import { MAX_IMAGE_PROMPT_CHARS } from '$lib/limits';
 
 function systemWithContext(promptName: string): string {
 	return `${getPrompt(promptName)}\n\n${composeRoleplayContext()}`.trim();
@@ -49,8 +49,7 @@ function activeBranchMessages(session: Session, endIndex?: number | null): Array
 			}
 			continue;
 		}
-		const role = m.role === 'user' || m.role === 'assistant' ? m.role : 'user';
-		messages.push({ role, content: m.content });
+		messages.push({ role: m.role, content: m.content });
 	}
 	return messages;
 }
@@ -403,6 +402,5 @@ export async function prepareMediaText(
 		buildImageRewriteMessages(session, index, requested),
 		{ parameters: { temperature: UTILITY_TEMPERATURE }, signal: options.signal }
 	);
-	return raw.trim().replace(/^"+/, '').replace(/"+$/, '').slice(0, 1800);
+	return raw.trim().replace(/^"+/, '').replace(/"+$/, '').slice(0, MAX_IMAGE_PROMPT_CHARS);
 }
-

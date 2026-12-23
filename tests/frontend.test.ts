@@ -16,7 +16,7 @@ const EMPTY_STATE: StatePayload = {
 };
 
 const SETTINGS: SettingsPayload = {
-	narrator_parameters: { temperature: 0.75, max_completion_tokens: 8000 },
+	narrator_parameters: { temperature: 0.75, max_completion_tokens: 8000, reasoning_effort: 'high' },
 	translation_language: 'Russian',
 	image_style: 'none',
 	text_model: 'narrator',
@@ -220,6 +220,65 @@ describe('game page controller', () => {
 		expect(controller.busy).toBe(false);
 		expect(controller.media).toEqual([media]);
 		expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/state');
+	});
+
+	it('shows the server explanation when an export fails', async () => {
+		vi.stubGlobal('fetch', vi.fn(async () => json(
+			{ detail: 'Could not export the game. Check that the character and world descriptions are valid.' },
+			500
+		)));
+		const controller = new GamePageController();
+
+		await expect(controller.downloadHistory('json')).rejects.toThrow(
+			'Check that the character and world descriptions are valid'
+		);
+		expect(controller.busy).toBe(false);
+	});
+
+	it('reconciles state after a failed summary undo so a dropped checkpoint disappears', async () => {
+		const fetchMock = vi.fn(async (url: string) => {
+			if (url === '/resummary/undo') return json({ detail: 'The summary checkpoint is stale' }, 400);
+			if (url === '/state') return json({ ...EMPTY_STATE, can_undo_summary: false });
+			throw new Error(`unexpected ${url}`);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const controller = new GamePageController();
+		controller.applyState({ ...EMPTY_STATE, can_undo_summary: true });
+
+		await controller.undoSummary();
+
+		expect(controller.canUndoSummary).toBe(false);
+		expect(controller.busy).toBe(false);
+		expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/state');
+	});
+
+	it('keeps reasoning_effort among the narrator parameter rows and sends the edited dictionary', async () => {
+		const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+			if (url === '/settings' && init?.method !== 'PUT') return json(SETTINGS);
+			if (url === '/settings' && init?.method === 'PUT') {
+				const body = JSON.parse(String(init.body));
+				return json({ ...SETTINGS, narrator_parameters: body.narrator_parameters });
+			}
+			throw new Error(`unexpected ${url}`);
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const controller = new GamePageController();
+
+		await controller.openSettings();
+		expect(controller.settingsDraft?.narrator_parameters.reasoning_effort).toBe('high');
+		expect(controller.settingsOpen).toBe(true);
+		await controller.saveSettings({
+			...controller.settingsDraft!,
+			narrator_parameters: { temperature: 0.75, reasoning_effort: 'low' }
+		});
+
+		const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+		expect(JSON.parse(String(put?.[1]?.body)).narrator_parameters).toEqual({
+			temperature: 0.75,
+			reasoning_effort: 'low'
+		});
+		expect(controller.settings?.narrator_parameters.reasoning_effort).toBe('low');
+		expect(controller.busy).toBe(false);
 	});
 
 	it('blocks actions after an import whose outcome is unknown and keeps drafts', async () => {

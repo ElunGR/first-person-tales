@@ -1,16 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { json } from '@sveltejs/kit';
 import { parseBody, parseIndex, stateResponse, validateMessageTarget } from '$lib/server/api';
 import { apiHandler } from '$lib/server/api';
-import { HttpError, isAbortError } from '$lib/server/http';
-import { generateToFile, ImageGenError } from '$lib/server/imageGen';
-import { sessionLock } from '$lib/server/lock';
-import { unmarkMediaFilePending } from '$lib/server/mediaIo';
+import { HttpError } from '$lib/server/http';
+import { sessionLock } from '$lib/server/mutex';
+import { generateImageForRoute, releaseGeneratedImage } from '$lib/server/mediaOperation';
 import { MediaGenerateRequestSchema } from '$lib/server/models';
-import { imagesDir } from '$lib/server/paths';
-import { ProviderError } from '$lib/server/providerApi';
-import { registerOperation, unregisterOperation } from '$lib/server/operations';
 import { getSession } from '$lib/server/session';
 import { loadSettings } from '$lib/server/settings';
 import { imagePromptWithStyle } from '$lib/imageStyles';
@@ -37,19 +31,7 @@ export const POST = apiHandler(async ({ params, request }) => {
 	});
 	// Use the style shown in the dialog; legacy clients fall back to saved settings.
 	const imagePrompt = imagePromptWithStyle(preparedText, body.image_style ?? loadSettings().image_style);
-	const controller = registerOperation(operationId);
-	let name: string;
-	try {
-		name = await generateToFile(imagePrompt, { signal: controller?.signal });
-	} catch (exc) {
-		if (isAbortError(exc)) throw new HttpError(499, 'operation cancelled');
-		if (exc instanceof ProviderError || exc instanceof ImageGenError) {
-			throw new HttpError(502, exc.message);
-		}
-		throw exc;
-	} finally {
-		unregisterOperation(operationId, controller);
-	}
+	const name = await generateImageForRoute(operationId, imagePrompt);
 	let attached = false;
 	try {
 		const state = await sessionLock.runExclusive(() => {
@@ -67,14 +49,6 @@ export const POST = apiHandler(async ({ params, request }) => {
 		});
 		return json(state);
 	} finally {
-		if (!attached) {
-			const orphan = path.join(imagesDir(), path.basename(name));
-			try {
-				fs.unlinkSync(orphan);
-			} catch {
-				// Already gone.
-			}
-		}
-		unmarkMediaFilePending(name);
+		releaseGeneratedImage(name, attached);
 	}
 });

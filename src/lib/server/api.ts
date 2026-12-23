@@ -39,14 +39,15 @@ function formatValidationIssues(issues: z.ZodIssue[]): string {
 		.join('; ');
 }
 
-/** Parse and validate a JSON body; mirrors FastAPI's 422 behavior. */
-export async function parseBody<T extends z.ZodTypeAny>(request: Request, schema: T): Promise<z.infer<T>> {
-	let raw: unknown;
+function parseJson(text: string): unknown {
 	try {
-		raw = await request.json();
+		return JSON.parse(text);
 	} catch {
 		throw new HttpError(422, 'There was an error parsing the body');
 	}
+}
+
+function validateJson<T extends z.ZodTypeAny>(raw: unknown, schema: T): z.infer<T> {
 	const result = schema.safeParse(raw);
 	if (!result.success) {
 		throw new HttpError(422, formatValidationIssues(result.error.issues));
@@ -54,25 +55,21 @@ export async function parseBody<T extends z.ZodTypeAny>(request: Request, schema
 	return result.data;
 }
 
-/** Parse an optional JSON body (FastAPI `body: Model | None = None`). */
+/** Parse and validate a JSON body. */
+export async function parseBody<T extends z.ZodTypeAny>(request: Request, schema: T): Promise<z.infer<T>> {
+	return validateJson(parseJson(await request.text()), schema);
+}
+
+/** Parse an optional JSON body; an empty body or `null` means no body. */
 export async function parseOptionalBody<T extends z.ZodTypeAny>(
 	request: Request,
 	schema: T
 ): Promise<z.infer<T> | null> {
 	const text = await request.text();
 	if (!text.trim()) return null;
-	let raw: unknown;
-	try {
-		raw = JSON.parse(text);
-	} catch {
-		throw new HttpError(422, 'There was an error parsing the body');
-	}
+	const raw = parseJson(text);
 	if (raw === null) return null;
-	const result = schema.safeParse(raw);
-	if (!result.success) {
-		throw new HttpError(422, formatValidationIssues(result.error.issues));
-	}
-	return result.data;
+	return validateJson(raw, schema);
 }
 
 export function stateResponse(): StateResponse {
@@ -100,7 +97,7 @@ export function validateMessageTarget(
 	}
 }
 
-/** Parse a {index} path parameter the way FastAPI parses `int`. */
+/** Parse a {index} path parameter as a signed decimal integer. */
 export function parseIndex(raw: string | undefined): number {
 	if (raw === undefined || !/^[+-]?\d+$/.test(raw)) {
 		throw new HttpError(422, [

@@ -1,7 +1,4 @@
-/**
- * OpenAI-compatible LLM client with catalog-aware reasoning options.
- * Port of backend/llm.py.
- */
+/** OpenAI-compatible LLM client; sampling fields come from the narrator parameter dictionary. */
 import { APPLICATION_USER_AGENT, DEFAULT_API_SERVER } from './config';
 import { RESERVED_PARAMETER_NAMES } from '$lib/narratorParameters';
 
@@ -21,7 +18,7 @@ export interface TokenUsage {
 
 const DEFAULT_TIMEOUT_SECONDS = 180.0;
 
-export function optionalTokenCount(value: unknown): number | null {
+function optionalTokenCount(value: unknown): number | null {
 	if (typeof value === 'boolean') return null;
 	if (typeof value === 'number') {
 		if (!Number.isFinite(value)) return null;
@@ -51,28 +48,11 @@ export function parseUsage(value: unknown): TokenUsage | null {
 	return usage;
 }
 
-/** Choose a catalog-supported reasoning effort, or omit the field. */
-function reasoningOptionsPayload(
-	supportsReasoningEffort: boolean,
-	options: string[] | null | undefined
-): Record<string, unknown> | null {
-	if (!supportsReasoningEffort) return null;
-	const normalized = (options ?? []).map((value) => value.trim().toLowerCase()).filter((value) => value);
-	const effort = normalized.includes('high')
-		? 'high'
-		: normalized.length > 0
-			? normalized[normalized.length - 1]
-			: 'high';
-	return { effort };
-}
-
 export interface LLMClientOptions {
 	apiServer?: string;
 	apiKey?: string;
 	model?: string;
 	timeoutSeconds?: number;
-	supportsReasoningEffort?: boolean;
-	reasoningEffortOptions?: string[];
 }
 
 export interface CompletionOptions {
@@ -114,8 +94,6 @@ export class LLMClient {
 	readonly apiKey: string;
 	readonly model: string;
 	readonly timeoutSeconds: number;
-	readonly supportsReasoningEffort: boolean;
-	readonly reasoningEffortOptions: string[];
 	lastUsage: TokenUsage | null = null;
 
 	constructor(options: LLMClientOptions = {}) {
@@ -123,8 +101,6 @@ export class LLMClient {
 		this.apiKey = options.apiKey ?? '';
 		this.model = options.model ?? '';
 		this.timeoutSeconds = options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
-		this.supportsReasoningEffort = options.supportsReasoningEffort ?? false;
-		this.reasoningEffortOptions = options.reasoningEffortOptions ?? [];
 	}
 
 	private headers(): Record<string, string> {
@@ -171,7 +147,6 @@ export class LLMClient {
 			throw new LLMError('text model is not configured; choose a model in Settings');
 		}
 		this.lastUsage = null;
-		const reasoning = reasoningOptionsPayload(this.supportsReasoningEffort, this.reasoningEffortOptions);
 		const parameters = narratorPayloadParameters(options);
 		const payload: Record<string, unknown> = {
 			model: this.model,
@@ -179,7 +154,6 @@ export class LLMClient {
 			stream: false,
 			...parameters
 		};
-		if (reasoning !== null) payload['reasoning'] = reasoning;
 
 		const response = await this.postOnce(
 			`${this.apiServer.replace(/\/+$/, '')}/chat/completions`,

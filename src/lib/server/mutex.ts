@@ -1,7 +1,4 @@
-/**
- * Simple promise-chain mutex replacing the asyncio lock that serializes
- * all session mutations in the original backend.
- */
+/** Promise-chain mutex serializing session mutations across routes. */
 export class Mutex {
 	private tail: Promise<void> = Promise.resolve();
 
@@ -20,3 +17,6 @@ export class Mutex {
 		});
 	}
 }
+
+/** Shared lock for every session mutation. */
+export const sessionLock = new Mutex();

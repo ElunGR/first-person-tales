@@ -86,8 +86,9 @@ Configured in **Settings → Narrator parameters** and sent directly to Venice:
 | `temperature` | `1` | Randomness (higher = more varied). |
 | `top_p` | `0.95` | Nucleus sampling threshold. |
 | `max_completion_tokens` | `8000` | Output token limit per reply (includes reasoning tokens). |
+| `reasoning_effort` | `high` | How much the model thinks before answering. Accepted values are model-specific (for example `low`, `high`, `max`; see the Venice model catalog). |
 
-Additional model-supported parameters (e.g., `presence_penalty`, `frequency_penalty`) can be added via **Add parameter**.
+All rows are ordinary editable parameters: change any value, delete a row to stop sending that field, or add another model-supported field (e.g., `presence_penalty`, `frequency_penalty`) via **Add parameter**. A deleted row stays deleted; the defaults are only the starting set for a new installation. Values are sent as written, so they must match what the selected model accepts.
 
 ## Data & Privacy
 

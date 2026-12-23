@@ -1,8 +1,4 @@
-/**
- * Zod schemas mirroring the pydantic models of the original backend
- * (backend/models.py). Strict objects reject unknown keys exactly like
- * pydantic's extra="forbid".
- */
+/** Zod schemas for API requests, exports and session records (strict objects). */
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import {

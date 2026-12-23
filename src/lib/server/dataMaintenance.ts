@@ -3,7 +3,7 @@
  *
  * Service mode removes backups, logs and browser caches; game mode also starts
  * a new empty game and drops settings. The API key (data/key.bin), the
- * character/world file (prompts.local.yaml) and the world pack are never
+ * character/world file (prompts.local.yaml) and window geometry are never
  * touched here: the key has its own "Forget key" action, and prose written by
  * the player is not something a cleanup button should silently delete.
  */
@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { backupsDir, dataDir, imagesDir } from './paths';
 import { clearRecoveryMessage, getSession } from './session';
-import { resetSettingsState, settingsPath } from './settings';
+import { INVALID_SETTINGS_BACKUP_PATTERN, resetSettingsState, settingsPath } from './settings';
 
 export interface DataClearFailure {
 	path: string;
@@ -38,11 +38,12 @@ const PROFILE_CACHE_ENTRIES = [
 	'Crashpad'
 ];
 
-const INVALID_SETTINGS_RE = /^settings\.invalid-.*\.json$/;
 const TEMP_LEFTOVER_RES = [
 	/^\..+\.tmp$/,
 	/^session\.[0-9a-f]+\.tmp$/,
-	/^\.game-import-[0-9a-f-]+\.tmp$/
+	/^\.game-import-[0-9a-f-]+\.tmp$/,
+	/^key\.bin\.[0-9a-f]+\.tmp$/,
+	/^window\.json\.\d+\.tmp$/
 ];
 
 function removePath(target: string, result: DataClearResult): void {
@@ -84,7 +85,9 @@ export function clearServiceData(): DataClearResult {
 	removePath(path.join(dataDir(), 'diagnostics.previous.log'), result);
 	removeMatching(
 		dataDir(),
-		(name) => INVALID_SETTINGS_RE.test(name) || TEMP_LEFTOVER_RES.some((pattern) => pattern.test(name)),
+		(name) =>
+			INVALID_SETTINGS_BACKUP_PATTERN.test(name) ||
+			TEMP_LEFTOVER_RES.some((pattern) => pattern.test(name)),
 		result
 	);
 	for (const entry of PROFILE_CACHE_ENTRIES) {
@@ -113,7 +116,7 @@ export function clearGameData(): DataClearResult {
 	resetSettingsState();
 	removePath(settingsPath(), result);
 	removePath(path.join(dataDir(), 'window.json'), result);
-	removeMatching(dataDir(), (name) => INVALID_SETTINGS_RE.test(name), result);
+	removeMatching(dataDir(), (name) => INVALID_SETTINGS_BACKUP_PATTERN.test(name), result);
 	// reset() only deletes referenced images; drop the whole directory for a
 	// true clean slate, then recreate it so the next generation has its target.
 	removePath(imagesDir(), result);

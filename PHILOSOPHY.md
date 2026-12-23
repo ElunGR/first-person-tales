@@ -32,4 +32,4 @@ The maintainer is responsible for:
 
 The codebase itself is written with heavy LLM assistance.
 
-First Person Tales is not intended to be a product for mass distribution. Its main purpose is to demonstrate how this kind of application can work.
+First Person Tales is not intended to be a product for mass distribution. Its main purpose is to demonstrate how this kind of application can work, and the maintainer would rather see the idea used as inspiration for a proper project.

@@ -160,6 +160,7 @@
 	{#if attachments.length}
 		<div class="media-grid">
 			{#each attachments as media (media.id)}
+				{@const regeneratePrompt = media.prompt?.trim() || media.source_text?.trim() || ''}
 				<div class="message-attachment {media.kind}" title={media.source_text || ''}>
 					<button
 						type="button"
@@ -180,11 +181,11 @@
 						<button
 							type="button"
 							class="attachment-regenerate"
-							title={media.source_text?.trim()
+							title={regeneratePrompt
 								? 'Regenerate image with the current style and model'
 								: 'This image has no saved prompt to regenerate from'}
 							aria-label="Regenerate image"
-							disabled={busy || !media.source_text?.trim()}
+							disabled={busy || !regeneratePrompt}
 							onclick={() => onRegenerateMedia(media.id)}
 						><span aria-hidden="true">↻</span></button>
 						<button

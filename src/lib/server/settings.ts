@@ -10,6 +10,7 @@ import { dataDir } from './paths';
 import { utcStamp } from './time';
 import { writeFileAtomic } from './fsAtomic';
 import { isPlainObject } from './guards';
+import { recordWarning } from './diagnostics';
 import { DEFAULT_IMAGE_STYLE, IMAGE_STYLES, isImageStyle } from '$lib/imageStyles';
 import {
 	DEFAULT_TRANSLATION_LANGUAGE,
@@ -19,16 +20,17 @@ import {
 import {
 	DEFAULT_NARRATOR_PARAMETERS,
 	sanitizeNarratorParameters,
-	withDefaultNarratorParameters,
 	type NarratorParameters
 } from '../narratorParameters';
 import { NarratorParametersSchema } from './narratorParametersSchema';
 
 const INVALID_SETTINGS_KEEP = 5;
-const INVALID_SETTINGS_RE = /^settings\.invalid-.*\.json$/;
+export const INVALID_SETTINGS_BACKUP_PATTERN = /^settings\.invalid-.*\.json$/;
 
 export const AppSettingsSchema = z.strictObject({
 	narrator_parameters: NarratorParametersSchema.default({}),
+	/** Internal marker: missing means a pre-versioned file that still needs new defaults. */
+	narrator_parameters_version: z.literal(2).default(2),
 	translation_language: z.enum(TRANSLATION_LANGUAGES).default(DEFAULT_TRANSLATION_LANGUAGE),
 	image_style: z.enum(IMAGE_STYLES).default(DEFAULT_IMAGE_STYLE),
 	text_model: z.string().default(config.DEFAULT_NARRATOR_MODEL),
@@ -76,26 +78,18 @@ export function resetSettingsState(): void {
 	settingsCache = null;
 }
 
-/** Kept for existing tests; the cleanup action uses the same reset. */
-export const resetSettingsStateForTests = resetSettingsState;
-
 function invalidSettingsBackups(): string[] {
 	const root = dataDir();
 	if (!fs.existsSync(root)) return [];
 	const names = fs.readdirSync(root).filter((name) => {
-		if (!INVALID_SETTINGS_RE.test(name)) return false;
+		if (!INVALID_SETTINGS_BACKUP_PATTERN.test(name)) return false;
 		try {
 			return fs.statSync(path.join(root, name)).isFile();
 		} catch {
 			return false;
 		}
 	});
-	names.sort((a, b) => {
-		if (a !== b) return b.localeCompare(a);
-		const mtimeA = fs.statSync(path.join(root, a)).mtimeMs;
-		const mtimeB = fs.statSync(path.join(root, b)).mtimeMs;
-		return mtimeB - mtimeA;
-	});
+	names.sort((a, b) => b.localeCompare(a));
 	return names.map((name) => path.join(root, name));
 }
 
@@ -117,20 +111,24 @@ function quarantineInvalidSettings(filePath: string, reason: string): void {
 	try {
 		fs.renameSync(filePath, backup);
 	} catch (exc) {
-		console.warn(`Could not quarantine invalid settings ${filePath}: ${exc}`);
+		recordWarning(`Could not quarantine invalid settings ${filePath}: ${exc}`);
 		return;
 	}
-	console.warn(`Invalid settings quarantined to ${backup} (${reason})`);
+	recordWarning(`Invalid settings quarantined to ${backup} (${reason})`);
 	cleanupInvalidSettingsBackups();
 }
 
-/** The narrator dictionary of a settings file: saved fields plus the defaults. */
+/**
+ * The narrator dictionary of a settings file. A saved dictionary is authoritative,
+ * including an empty one: deleting a default row removes that field from requests.
+ * Only a file without a valid dictionary falls back to the initial defaults.
+ */
 export function effectiveNarratorParameters(
 	raw: Record<string, unknown> | null | undefined
 ): NarratorParameters {
-	const source = raw ?? {};
-	const parameters: NarratorParameters = { ...(sanitizeNarratorParameters(source['narrator_parameters']) ?? {}) };
-	return withDefaultNarratorParameters(parameters);
+	const stored = (raw ?? {})['narrator_parameters'];
+	if (!isPlainObject(stored)) return { ...DEFAULT_NARRATOR_PARAMETERS };
+	return sanitizeNarratorParameters(stored) ?? {};
 }
 
 /**
@@ -141,8 +139,19 @@ function settingsFromRaw(data: unknown): AppSettings {
 	const raw = isPlainObject(data) ? data : {};
 	const providers = isPlainObject(raw['providers']) ? raw['providers'] : {};
 	const venice = isPlainObject(providers['venice']) ? providers['venice'] : {};
+	const storedParameters = raw['narrator_parameters'];
+	const parameters = effectiveNarratorParameters(raw);
+	if (isPlainObject(storedParameters) && raw['narrator_parameters_version'] !== 2) {
+		// Settings written before this version always had every shipped default.
+		// Seed newly introduced defaults once; after the marker is saved, a row
+		// the player deletes stays deleted.
+		for (const [name, value] of Object.entries(DEFAULT_NARRATOR_PARAMETERS)) {
+			if (!(name in parameters)) parameters[name] = value;
+		}
+	}
 	const clean: Record<string, unknown> = {
-		narrator_parameters: effectiveNarratorParameters(raw)
+		narrator_parameters: parameters,
+		narrator_parameters_version: 2
 	};
 
 	const textModel = raw['text_model'] ?? venice['text_model'];
@@ -179,14 +188,23 @@ export function loadSettings(): AppSettings {
 	) {
 		return cloneSettings(settingsCache.value);
 	}
-	let data: unknown = {};
+	let text: string;
 	try {
-		data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-	} catch {
-		if (fs.existsSync(filePath)) {
-			quarantineInvalidSettings(filePath, 'unreadable settings file');
-		}
+		text = fs.readFileSync(filePath, 'utf-8');
+	} catch (exc) {
+		// A transient read failure (EBUSY/EACCES, a vanished file) is not a
+		// corrupt file: use the defaults without renaming anything.
 		settingsCache = null;
+		if ((exc as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+			recordWarning(`Could not read settings ${filePath}: ${exc}`);
+		}
+		return defaultSettings();
+	}
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch (exc) {
+		quarantineInvalidSettings(filePath, `invalid JSON: ${(exc as Error)?.message ?? exc}`);
 		return defaultSettings();
 	}
 	try {
@@ -205,7 +223,8 @@ export function saveSettings(settings: AppSettings): void {
 	const filePath = settingsPath();
 	const normalized: AppSettings = {
 		...settings,
-		narrator_parameters: effectiveNarratorParameters(settings)
+		narrator_parameters: effectiveNarratorParameters(settings),
+		narrator_parameters_version: 2
 	};
 	writeFileAtomic(filePath, JSON.stringify(normalized, null, 2));
 	if (settingsCorruptPath === filePath) {

@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setApiKey } from '../src/lib/server/keyring';
-import { sessionLock } from '../src/lib/server/lock';
+import { sessionLock } from '../src/lib/server/mutex';
 import { pendingMediaFiles } from '../src/lib/server/mediaIo';
 import { newMessage } from '../src/lib/server/models';
 import { imagesDir } from '../src/lib/server/paths';
 import { clearModelCapabilitiesForTests } from '../src/lib/server/providerApi';
 import { cleanupUnreferencedMediaFiles, getSession, Session, setSession } from '../src/lib/server/session';
-import { defaultSettings, resetSettingsStateForTests, saveSettings } from '../src/lib/server/settings';
+import { defaultSettings, resetSettingsState, saveSettings } from '../src/lib/server/settings';
 import { useTempDataDir, useTempPromptRoot } from './helpers';
 
 useTempDataDir();
@@ -17,7 +17,7 @@ useTempPromptRoot();
 
 afterEach(() => {
 	clearModelCapabilitiesForTests();
-	resetSettingsStateForTests();
+	resetSettingsState();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });

@@ -3,11 +3,10 @@
  *
  * The provider, key and exactly one selected image model come from persistent
  * application settings. Results are saved to data/images/.
- * Port of backend/image_gen.py.
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { IMAGE_SAFE_MODE } from './config';
+import { IMAGE_SAFE_MODE, VENICE_API_BASE } from './config';
 import { getApiKey } from './keyring';
 import {
 	atomicWriteBytes,
@@ -19,7 +18,6 @@ import {
 import { imagesDir } from './paths';
 import { ProviderError, cachedModelCapabilities, selectedModelCapabilities, veniceRequest } from './providerApi';
 import { loadSettings } from './settings';
-import { VENICE_API_BASE } from './config';
 
 export class ImageGenError extends Error {
 	/** Raised when image generation fails. */
@@ -41,7 +39,7 @@ async function imageHeaders(): Promise<Record<string, string>> {
 }
 
 /** Write already-decoded image bytes under data/images/. Returns file name. */
-export function saveImageBytes(raw: Buffer, ext: string, filename?: string): string {
+export function saveImageBytes(raw: Buffer, filename?: string): string {
 	let detectedExtension: string;
 	try {
 		detectedExtension = validateImageBytes(raw).extension;
@@ -49,7 +47,7 @@ export function saveImageBytes(raw: Buffer, ext: string, filename?: string): str
 		if (exc instanceof MediaValidationError) throw new ImageGenError(exc.message);
 		throw exc;
 	}
-	let name = filename ?? `${crypto.randomUUID().replace(/-/g, '')}${ext}`;
+	let name = filename ?? `${crypto.randomUUID().replace(/-/g, '')}${detectedExtension}`;
 	name = path.basename(name).replace(/[^A-Za-z0-9._-]/g, '_');
 	const suppliedExtension = path.extname(name);
 	if (!suppliedExtension) {
@@ -75,13 +73,13 @@ function positiveInt(value: unknown): number | null {
 	return value > 0 ? value : null;
 }
 
-/** Single generation attempt via Venice POST /image/generate. Returns { raw, ext }. */
+/** Single generation attempt via Venice POST /image/generate. Returns the bytes. */
 async function requestImageViaVenice(
 	prompt: string,
 	model: string,
 	capabilities: Record<string, unknown> | null,
 	signal?: AbortSignal
-): Promise<{ raw: Buffer; ext: string }> {
+): Promise<Buffer> {
 	const body: Record<string, unknown> = {
 		model,
 		prompt,
@@ -161,14 +159,7 @@ async function requestImageViaVenice(
 	if (raw.length === 0) {
 		throw new ImageGenError('empty image data in Venice response');
 	}
-	let ext: string;
-	try {
-		ext = validateImageBytes(raw).extension;
-	} catch (exc) {
-		if (exc instanceof MediaValidationError) throw new ImageGenError(exc.message);
-		throw exc;
-	}
-	return { raw, ext };
+	return raw;
 }
 
 /** Generate an image from a text prompt and save it. Returns file name. */
@@ -191,6 +182,6 @@ export async function generateToFile(
 			throw new ImageGenError(String((exc as Error)?.message ?? exc));
 		}
 	}
-	const { raw, ext } = await requestImageViaVenice(prompt, model, capabilities, options.signal);
-	return saveImageBytes(raw, ext, options.filename);
+	const raw = await requestImageViaVenice(prompt, model, capabilities, options.signal);
+	return saveImageBytes(raw, options.filename);
 }

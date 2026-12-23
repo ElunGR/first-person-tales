@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { stateResponse } from '$lib/server/api';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { clearRecoveryMessage, getSession } from '$lib/server/session';
 
 export async function POST() {

@@ -1,4 +1,4 @@
-/** Typed fetch wrapper mirroring static/app.js api(). */
+/** Typed fetch wrapper for the local JSON API. */
 
 export interface ApiOptions {
 	method?: string;

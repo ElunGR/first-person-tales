@@ -27,7 +27,8 @@ export const PUT = apiHandler(async ({ request }) => {
 			translation_language: body.translation_language ?? current.translation_language,
 			image_style: body.image_style ?? current.image_style,
 			text_model: body.text_model ?? current.text_model,
-			image_model: body.image_model ?? current.image_model
+			image_model: body.image_model ?? current.image_model,
+			narrator_parameters_version: current.narrator_parameters_version
 		};
 		if (body.clear_api_key) {
 			try {

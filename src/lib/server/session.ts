@@ -1,7 +1,4 @@
-/**
- * Single-game session with atomic autosave to data/session.json.
- * Port of backend/session.py.
- */
+/** Single-game session with atomic autosave to data/session.json. */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +25,7 @@ import { utcNowIso } from './time';
 import { assertNoPendingGameImport, recoverPendingGameImport } from './gameImportTransaction';
 import { clearPromptCache } from './prompts';
 import { AppError } from './errors';
+import { recordWarning } from './diagnostics';
 
 export { cleanupInvalidSaveBackups, SessionFormatError };
 
@@ -169,7 +167,7 @@ export class Session {
 			// The loader is strict; never write a state it would reject later.
 			validateSessionPayload(data);
 		} catch (err) {
-			console.warn(`Refusing to save an invalid session: ${(err as Error)?.message ?? err}`);
+			recordWarning(`Refusing to save an invalid session: ${(err as Error)?.message ?? err}`);
 			throw new AppError(500, 'The game state is invalid and was not saved');
 		}
 		const payload = JSON.stringify(data, null, 2);
@@ -184,6 +182,22 @@ export class Session {
 			}
 			throw err;
 		}
+	}
+
+	/** Run one in-memory mutation and persist it; restore the snapshot on save failure. */
+	private commit<T>(mutate: () => T, options: { persist?: boolean } = {}): T {
+		const persist = options.persist !== false;
+		const snapshot = persist ? this.snapshotTranscript() : null;
+		const result = mutate();
+		if (persist) {
+			try {
+				this.save();
+			} catch (err) {
+				this.restoreTranscript(snapshot!, { persist: false });
+				throw err;
+			}
+		}
+		return result;
 	}
 
 	/** Load session from disk, or null if missing/invalid/incompatible. */
@@ -211,37 +225,25 @@ export class Session {
 	}
 
 	appendMessage(message: Message, options: { persist?: boolean } = {}): Message {
-		const snapshot = options.persist === false ? null : this.snapshotTranscript();
-		this.messages.push(message);
-		if (options.persist !== false) {
-			try {
-				this.save();
-			} catch (err) {
-				this.restoreTranscript(snapshot!, { persist: false });
-				throw err;
-			}
-		}
-		return message;
+		return this.commit(() => {
+			this.messages.push(message);
+			return message;
+		}, options);
 	}
 
 	updateMessage(index: number, content: string): Message {
 		if (index < 0 || index >= this.messages.length) {
 			throw new AppError(404, 'message not found');
 		}
-		const snapshot = this.snapshotTranscript();
-		const msg = this.messages[index];
-		const updated: Message = { ...msg, content };
-		if (content !== msg.content) {
-			updated.translation_ru = null;
-		}
-		this.messages[index] = updated;
-		try {
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
-		return this.messages[index];
+		return this.commit(() => {
+			const msg = this.messages[index];
+			const updated: Message = { ...msg, content };
+			if (content !== msg.content) {
+				updated.translation_ru = null;
+			}
+			this.messages[index] = updated;
+			return updated;
+		});
 	}
 
 	/** Delete the message at `index` and everything after it. */
@@ -249,20 +251,14 @@ export class Session {
 		if (index < 0 || index >= this.messages.length) {
 			throw new AppError(404, 'message not found');
 		}
-		const snapshot = this.snapshotTranscript();
-		const removedIds = new Set(this.messages.slice(index).map((message) => message.id));
-		const removedMedia = this.media.filter((item) => removedIds.has(item.message_id));
-		this.messages = this.messages.slice(0, index);
-		this.media = this.media.filter((item) => !removedIds.has(item.message_id));
-		this.reconcileNarratorStart();
-		if (options.persist !== false) {
-			try {
-				this.save();
-			} catch (err) {
-				this.restoreTranscript(snapshot, { persist: false });
-				throw err;
-			}
-		}
+		const removedMedia = this.commit(() => {
+			const removedIds = new Set(this.messages.slice(index).map((message) => message.id));
+			const removed = this.media.filter((item) => removedIds.has(item.message_id));
+			this.messages = this.messages.slice(0, index);
+			this.media = this.media.filter((item) => !removedIds.has(item.message_id));
+			this.reconcileNarratorStart();
+			return removed;
+		}, options);
 		if (cleanupFiles) {
 			this.deleteMediaFiles(removedMedia);
 		}
@@ -272,16 +268,11 @@ export class Session {
 		if (index < 0 || index >= this.messages.length) {
 			throw new AppError(404, 'message not found');
 		}
-		const snapshot = this.snapshotTranscript();
-		const msg = this.messages[index];
-		this.messages[index] = { ...msg, translation_ru: translation };
-		try {
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
-		return this.messages[index];
+		return this.commit(() => {
+			const msg = this.messages[index];
+			this.messages[index] = { ...msg, translation_ru: translation };
+			return this.messages[index];
+		});
 	}
 
 	deleteMediaFiles(records: MediaRecord[]): void {
@@ -291,7 +282,7 @@ export class Session {
 				fs.unlinkSync(filePath);
 			} catch (exc) {
 				if ((exc as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-					console.warn(`Could not remove media file ${filePath}: ${exc}`);
+					recordWarning(`Could not remove media file ${filePath}: ${exc}`);
 				}
 			}
 		}
@@ -316,15 +307,10 @@ export class Session {
 			...(input.prompt ? { prompt: input.prompt } : {}),
 			created_at: utcNowIso()
 		};
-		const snapshot = this.snapshotTranscript();
-		this.media.push(record);
-		try {
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
-		return record;
+		return this.commit(() => {
+			this.media.push(record);
+			return record;
+		});
 	}
 
 	/**
@@ -349,14 +335,9 @@ export class Session {
 			...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
 			created_at: utcNowIso()
 		};
-		const snapshot = this.snapshotTranscript();
-		this.media[index] = updated;
-		try {
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
+		this.commit(() => {
+			this.media[index] = updated;
+		});
 		if (previous.file !== updated.file) {
 			this.deleteMediaFiles([previous]);
 		}
@@ -368,39 +349,29 @@ export class Session {
 		if (!existing) {
 			throw new AppError(404, 'media not found');
 		}
-		const snapshot = this.snapshotTranscript();
-		this.media = this.media.filter((item) => item.id !== mediaId);
-		try {
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
+		this.commit(() => {
+			this.media = this.media.filter((item) => item.id !== mediaId);
+		});
 		this.deleteMediaFiles([existing]);
 	}
 
 	/** New game: wipe the story and all generated media. */
 	reset(): void {
-		const snapshot = this.snapshotTranscript();
-		this.messages = [];
-		this.media = [];
-		this.narratorStart = 0;
-		this.summaryCheckpoints = [];
-		this.lastNarratorPromptTokens = null;
-		try {
-			// The empty session is the durable commit. Only clean old media after
-			// that succeeds so a failed save cannot destroy the previous game.
-			this.save();
-		} catch (err) {
-			this.restoreTranscript(snapshot, { persist: false });
-			throw err;
-		}
+		this.commit(() => {
+			this.messages = [];
+			this.media = [];
+			this.narratorStart = 0;
+			this.summaryCheckpoints = [];
+			this.lastNarratorPromptTokens = null;
+		});
+		// The empty session is the durable commit. Only clean old media after
+		// that succeeds so a failed save cannot destroy the previous game.
 		try {
 			cleanupUnreferencedMediaFiles(this);
 			fs.mkdirSync(imagesDir(), { recursive: true });
 		} catch (err) {
 			// Reset already committed; leave cleanup for a later safe retry.
-			console.warn(`Could not clean old media after reset: ${err}`);
+			recordWarning(`Could not clean old media after reset: ${err}`);
 		}
 		cleanupInvalidSaveBackups();
 	}

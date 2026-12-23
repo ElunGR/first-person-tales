@@ -1,5 +1,5 @@
 /** The desktop key adapter is injected on globalThis; no native module is involved. */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	CredentialStoreError,
 	deleteApiKey,
@@ -8,6 +8,7 @@ import {
 	setApiKey,
 	setCredentialStoreForTests
 } from '../src/lib/server/keyring';
+import { MemoryCredentialStore } from './helpers';
 
 function installStore(store: {
 	getPassword(account: string): Promise<string | null>;
@@ -20,18 +21,12 @@ function installStore(store: {
 afterEach(() => {
 	setCredentialStoreForTests(undefined);
 	delete (globalThis as { __RPG_KEY_STORE__?: unknown }).__RPG_KEY_STORE__;
+	vi.unstubAllEnvs();
 });
 
 describe('desktop key storage bridge', () => {
 	it('reads, writes and deletes through the installed adapter', async () => {
-		const passwords = new Map<string, string>();
-		installStore({
-			getPassword: async (account) => passwords.get(account) ?? null,
-			setPassword: async (account, password) => {
-				passwords.set(account, password);
-			},
-			deletePassword: async (account) => passwords.delete(account)
-		});
+		installStore(new MemoryCredentialStore());
 		setCredentialStoreForTests(undefined);
 		expect(await getApiKeyStatus()).toBe('absent');
 		expect(await setApiKey('  venice-test  ')).toBe(true);
@@ -65,20 +60,16 @@ describe('desktop key storage bridge', () => {
 	});
 
 	it('keeps VENICE_API_KEY read-only and wins over the adapter', async () => {
-		process.env.VENICE_API_KEY = 'from-environment';
-		try {
-			installStore({
-				getPassword: async () => 'stored',
-				setPassword: async () => {},
-				deletePassword: async () => true
-			});
-			setCredentialStoreForTests(undefined);
-			expect(await getApiKeyStatus()).toBe('environment');
-			expect(await getApiKey()).toBe('from-environment');
-			await expect(setApiKey('new')).rejects.toMatchObject({ name: 'EnvironmentCredentialError' });
-			await expect(deleteApiKey()).rejects.toMatchObject({ name: 'EnvironmentCredentialError' });
-		} finally {
-			delete process.env.VENICE_API_KEY;
-		}
+		vi.stubEnv('VENICE_API_KEY', 'from-environment');
+		installStore({
+			getPassword: async () => 'stored',
+			setPassword: async () => {},
+			deletePassword: async () => true
+		});
+		setCredentialStoreForTests(undefined);
+		expect(await getApiKeyStatus()).toBe('environment');
+		expect(await getApiKey()).toBe('from-environment');
+		await expect(setApiKey('new')).rejects.toMatchObject({ name: 'EnvironmentCredentialError' });
+		await expect(deleteApiKey()).rejects.toMatchObject({ name: 'EnvironmentCredentialError' });
 	});
 });

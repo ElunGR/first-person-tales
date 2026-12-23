@@ -28,6 +28,7 @@ import {
 } from '../src/lib/server/prompts';
 import { Session, setSession } from '../src/lib/server/session';
 import { useTempDataDir, useTempPromptRoot } from './helpers';
+import { MAX_IMAGE_PROMPT_CHARS } from '../src/lib/limits';
 
 class FakeLLM {
 	replies: string[];
@@ -253,6 +254,27 @@ describe('summary and undo', () => {
 		expect(() => undoResummary(session)).toThrow('Nothing to undo');
 	});
 
+	it('drops a stale summary checkpoint and saves the cleaned session', () => {
+		const branch = newMessage({ role: 'user', kind: 'branch', content: 'digest' });
+		const session = new Session({
+			messages: [newMessage({ role: 'user', content: 'one' }), branch],
+			narratorStart: 1,
+			summaryCheckpoints: [{
+				id: 'checkpoint',
+				created_at: '2026-12-19T00:00:00Z',
+				previous_narrator_start: 0,
+				branch_message_id: branch.id
+			}]
+		});
+		setSession(session);
+		session.save();
+		session.summaryCheckpoints[0].branch_message_id = 'missing-branch';
+
+		expect(() => undoResummary(session)).toThrow('stale');
+		expect(session.canUndoSummary).toBe(false);
+		expect(Session.load()!.canUndoSummary).toBe(false);
+	});
+
 	it('refuses an oversized summary digest instead of saving an unreadable session', async () => {
 		const session = new Session({ messages: [newMessage({ role: 'user', content: 'one' })] });
 		const before = session.toDict();
@@ -321,9 +343,22 @@ describe('utilities and media prompt', () => {
 		).resolves.toBe('A bridge.');
 	});
 
-	it('sends the saved narrator dictionary and keeps it out of utilities', async () => {
+	it('keeps a prepared prompt up to the image prompt limit instead of cutting it at 1800', async () => {
+		const session = new Session({ messages: [newMessage({ role: 'assistant', content: 'scene' })] });
+		const long = 'x'.repeat(MAX_IMAGE_PROMPT_CHARS - 500);
+		await expect(
+			prepareMediaText(session, 0, 'image', { instruction: 'bridge', llm: new FakeLLM([long]) })
+		).resolves.toHaveLength(long.length);
+		const tooLong = 'y'.repeat(MAX_IMAGE_PROMPT_CHARS + 500);
+		await expect(
+			prepareMediaText(session, 0, 'image', { instruction: 'bridge', llm: new FakeLLM([tooLong]) })
+		).resolves.toHaveLength(MAX_IMAGE_PROMPT_CHARS);
+	});
+
+	it('sends the saved narrator dictionary including reasoning_effort, and keeps it out of utilities', async () => {
 		const settings = loadSettings();
-		settings.narrator_parameters = { temperature: 0.5, top_k: 40 };
+		expect(settings.narrator_parameters.reasoning_effort).toBe('high');
+		settings.narrator_parameters = { ...settings.narrator_parameters, temperature: 0.5, top_k: 40 };
 		saveSettings(settings);
 		const provider = new FakeLLM(['reply']);
 		await chat(new Session(), 'move', provider);
@@ -331,8 +366,16 @@ describe('utilities and media prompt', () => {
 			temperature: 0.5,
 			top_p: 0.95,
 			max_completion_tokens: 8000,
+			reasoning_effort: 'high',
 			top_k: 40
 		});
+
+		delete settings.narrator_parameters.reasoning_effort;
+		saveSettings(settings);
+		const withoutReasoning = new FakeLLM(['reply again']);
+		await chat(new Session(), 'move again', withoutReasoning);
+		expect(withoutReasoning.seen[0]?.parameters).not.toHaveProperty('reasoning_effort');
+		expect(withoutReasoning.seen[0]?.parameters).toMatchObject({ temperature: 0.5, top_k: 40 });
 
 		const utility = new FakeLLM(['translated']);
 		await translateText('Hello', utility);

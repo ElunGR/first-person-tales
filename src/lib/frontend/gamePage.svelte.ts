@@ -173,20 +173,16 @@ export class GamePageController {
 
 	async openSettings(): Promise<void> {
 		if (this.busy) return;
-		this.setBusy(true, 'Loading settings…');
 		this.settings = null;
-		try {
+		const opened = await this.runAction('Loading settings…', 'Could not load settings', async () => {
 			await this.loadSettings();
 			// Seed the form from what the server holds; edits made in the dialog
 			// (including a deleted row) stay there until Save or Close.
 			this.settingsDraft = this.settings ? draftFromSettings(this.settings) : null;
 			this.settingsOpen = true;
-		} catch (err) {
-			this.settingsOpen = false;
-			toast(`Could not load settings: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+			return true;
+		});
+		if (opened === null) this.settingsOpen = false;
 	}
 
 	/**
@@ -266,6 +262,29 @@ export class GamePageController {
 		}
 	}
 
+	/**
+	 * Run one short non-cancellable action with the shared busy/toast/release
+	 * lifecycle. Returns null when the action was skipped or failed.
+	 */
+	private async runAction<T>(
+		busyText: string,
+		failure: string,
+		work: () => Promise<T>,
+		options: { reconcile?: boolean } = {}
+	): Promise<T | null> {
+		if (this.busy) return null;
+		this.setBusy(true, busyText);
+		try {
+			return await work();
+		} catch (err) {
+			toast(`${failure}: ${(err as Error).message}`, 'err');
+			if (options.reconcile) await this.reconcileState();
+			return null;
+		} finally {
+			this.setBusy(false);
+		}
+	}
+
 	stopGeneration(): void {
 		const controller = this.abortController;
 		const operationId = this.operationId;
@@ -325,20 +344,14 @@ export class GamePageController {
 	}
 
 	async saveEdit(index: number, content: string): Promise<void> {
-		if (this.busy) return;
-		this.setBusy(true, 'Saving…');
-		try {
+		await this.runAction('Saving…', 'Could not save edit', async () => {
 			const result = await api<StoryResultPayload>(`/messages/${index}`, {
 				method: 'PUT', body: { content, message_id: this.messages[index]?.id ?? null }
 			});
 			this.editingMessageId = null;
 			await this.applyEmbeddedState(result);
 			toast('Message updated');
-		} catch (err) {
-			toast(`Could not save edit: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	async resendEdit(index: number, content: string): Promise<void> {
@@ -382,17 +395,12 @@ export class GamePageController {
 				? `Delete this message and the ${this.countLabel(following)} after it?`
 				: 'Delete this message?';
 		if (!confirm(question)) return;
-		this.setBusy(true, 'Deleting…');
-		try {
+		await this.runAction('Deleting…', 'Could not delete messages', async () => {
 			this.applyState(await api<StatePayload>(`/messages/${index}`, {
 				method: 'DELETE', body: { message_id: this.messages[index]?.id ?? null }
 			}));
 			toast('Messages deleted');
-		} catch (err) {
-			toast(`Could not delete messages: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	async regenerateMessage(index: number): Promise<void> {
@@ -460,28 +468,18 @@ export class GamePageController {
 		) {
 			return;
 		}
-		this.setBusy(true, 'Undoing summary…');
-		try {
+		await this.runAction('Undoing summary…', 'Could not undo summary', async () => {
 			this.applyState(await api<StatePayload>('/resummary/undo', { method: 'POST', body: {} }));
 			toast('Summary undone');
-		} catch (err) {
-			toast(`Could not undo summary: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		}, { reconcile: true });
 	}
 
 	async newGame(): Promise<void> {
 		if (this.busy || !confirm('Start a new game? The current history and images will be deleted.')) return;
-		this.setBusy(true, 'Resetting…');
-		try {
+		await this.runAction('Resetting…', 'Could not start a new game', async () => {
 			this.applyState(await api<StatePayload>('/reset', { method: 'POST' }));
 			toast('New game started');
-		} catch (err) {
-			toast(`Could not start a new game: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	async downloadHistory(format: 'json' | 'markdown'): Promise<void> {
@@ -490,7 +488,16 @@ export class GamePageController {
 		let downloadUrl: string | null = null;
 		try {
 			const response = await fetch(`/export?format=${encodeURIComponent(format)}`);
-			if (!response.ok) throw new Error('Could not export game');
+			if (!response.ok) {
+				let detail = '';
+				try {
+					const body = (await response.json()) as { detail?: unknown };
+					if (typeof body.detail === 'string' && body.detail) detail = body.detail;
+				} catch {
+					// Keep the generic message when the server did not send JSON.
+				}
+				throw new Error(detail || `Could not export game (HTTP ${response.status})`);
+			}
 			const blob = await response.blob();
 			downloadUrl = URL.createObjectURL(blob);
 			const anchor = document.createElement('a');
@@ -579,20 +586,16 @@ export class GamePageController {
 	async forgetApiKey(): Promise<void> {
 		if (this.busy || !this.settings) return;
 		if (!confirm('Forget the saved API key? You will need to enter it again in Settings.')) return;
-		this.setBusy(true, 'Forgetting the API key…');
-		try {
+		const current = this.settings;
+		await this.runAction('Forgetting the API key…', 'Could not forget the API key', async () => {
 			const saved = await api<SettingsPayload>('/settings', {
 				method: 'PUT',
-				body: { ...this.settingsPayload(draftFromSettings(this.settings)), clear_api_key: true }
+				body: { ...this.settingsPayload(draftFromSettings(current)), clear_api_key: true }
 			});
 			this.settings = saved;
 			this.settingsDraft = draftFromSettings(saved);
 			toast('API key forgotten');
-		} catch (err) {
-			toast(`Could not forget the API key: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	/** Ask the desktop shell to open the game data folder. */
@@ -616,26 +619,25 @@ export class GamePageController {
 				? 'Clear all game data?\n\nHistory, images and settings will be deleted, and a new empty game starts.\n\nThe API key is kept, and prompts.local.yaml (character and world) is not touched.'
 				: 'Clear service files?\n\nBackups, logs and browser caches will be deleted. The game itself is not touched.';
 		if (!confirm(question)) return;
-		this.setBusy(true, mode === 'game' ? 'Clearing game data…' : 'Clearing service files…');
-		try {
-			const result = await api<DataClearResult>('/desktop', {
-				method: 'POST',
-				body: { action: 'clear-data', mode }
-			});
-			if (mode === 'game') {
-				window.location.reload();
-				return;
+		await this.runAction(
+			mode === 'game' ? 'Clearing game data…' : 'Clearing service files…',
+			'Could not clear data',
+			async () => {
+				const result = await api<DataClearResult>('/desktop', {
+					method: 'POST',
+					body: { action: 'clear-data', mode }
+				});
+				if (mode === 'game') {
+					window.location.reload();
+					return;
+				}
+				toast(
+					result.failed.length
+						? `Service files cleared; ${result.failed.length} item(s) were in use`
+						: 'Service files cleared'
+				);
 			}
-			toast(
-				result.failed.length
-					? `Service files cleared; ${result.failed.length} item(s) were in use`
-					: 'Service files cleared'
-			);
-		} catch (err) {
-			toast(`Could not clear data: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		);
 	}
 
 	/**
@@ -644,38 +646,26 @@ export class GamePageController {
 	 * shows the saved values rather than a stale cached payload.
 	 */
 	async saveSettings(values: SettingsFormValues): Promise<void> {
-		if (this.busy) return;
-		this.setBusy(true, 'Saving settings…');
-		try {
+		await this.runAction('Saving settings…', 'Could not save settings', async () => {
 			await this.persistSettings(values);
-		} catch (err) {
-			toast(`Could not save settings: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	async openCharacter(): Promise<void> {
 		if (this.busy) return;
 		this.characterOpen = false;
-		this.setBusy(true, 'Loading character…');
-		try {
+		const opened = await this.runAction('Loading character…', 'Could not load character', async () => {
 			const data = await api<DescriptionPayload>('/character');
 			this.characterText = data.content;
 			this.characterGameRevision = data.game_revision;
 			this.characterOpen = true;
-		} catch (err) {
-			this.characterOpen = false;
-			toast(`Could not load character: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+			return true;
+		});
+		if (opened === null) this.characterOpen = false;
 	}
 
 	async saveCharacter(content: string): Promise<void> {
-		if (this.busy) return;
-		this.setBusy(true, 'Saving character…');
-		try {
+		await this.runAction('Saving character…', 'Could not save character', async () => {
 			const data = await api<DescriptionPayload>('/character', {
 				method: 'PUT', body: { content, game_revision: this.characterGameRevision }
 			});
@@ -683,34 +673,24 @@ export class GamePageController {
 			this.characterGameRevision = data.game_revision;
 			this.characterOpen = false;
 			toast('Character saved');
-		} catch (err) {
-			toast(`Could not save character: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	async openWorld(): Promise<void> {
 		if (this.busy) return;
 		this.worldOpen = false;
-		this.setBusy(true, 'Loading world…');
-		try {
+		const opened = await this.runAction('Loading world…', 'Could not load world', async () => {
 			const data = await api<DescriptionPayload>('/world');
 			this.worldText = data.content;
 			this.worldGameRevision = data.game_revision;
 			this.worldOpen = true;
-		} catch (err) {
-			this.worldOpen = false;
-			toast(`Could not load world: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+			return true;
+		});
+		if (opened === null) this.worldOpen = false;
 	}
 
 	async saveWorld(content: string): Promise<void> {
-		if (this.busy) return;
-		this.setBusy(true, 'Saving world…');
-		try {
+		await this.runAction('Saving world…', 'Could not save world', async () => {
 			const data = await api<DescriptionPayload>('/world', {
 				method: 'PUT', body: { content, game_revision: this.worldGameRevision }
 			});
@@ -718,33 +698,24 @@ export class GamePageController {
 			this.worldGameRevision = data.game_revision;
 			this.worldOpen = false;
 			toast(data.content ? 'World saved' : 'World description removed');
-		} catch (err) {
-			toast(`Could not save world: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	refreshModels(values: SettingsFormValues): void {
 		if (!this.settings || this.busy) return;
-		this.refreshModelCatalog(values).catch((err) =>
-			toast(`Could not refresh models: ${(err as Error).message}`, 'err')
-		);
+		void this.refreshModelCatalog(values);
 	}
 
 	private async refreshModelCatalog(values: SettingsFormValues): Promise<void> {
-		this.setBusy(true, 'Refreshing models…');
-		try {
+		await this.runAction('Refreshing models…', 'Could not refresh models', async () => {
 			await this.persistSettings(values, false, false);
 			const data = await api<{ models?: ModelCatalogs; errors?: Record<string, string> }>(
-				'/settings/models/refresh?provider=venice', { method: 'POST', body: {} }
+				'/settings/models/refresh', { method: 'POST', body: {} }
 			);
 			this.modelCatalogs = data.models || {};
 			const failed = Object.keys(data.errors || {});
 			this.modelStatus = failed.length ? `Unavailable: ${failed.join(', ')}` : 'Lists refreshed';
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	/**
@@ -769,17 +740,12 @@ export class GamePageController {
 	async openMedia(index: number): Promise<void> {
 		if (this.busy) return;
 		this.closeMedia();
-		this.setBusy(true, 'Loading image settings…');
-		try {
+		await this.runAction('Loading image settings…', 'Could not load image settings', async () => {
 			await this.loadSettings();
 			this.mediaImageStyle = this.settings!.image_style;
 			this.mediaTargetIndex = index;
 			this.mediaOpen = true;
-		} catch (err) {
-			toast(`Could not load image settings: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 
 	closeMedia(): void {
@@ -852,14 +818,8 @@ export class GamePageController {
 	}
 
 	async deleteMedia(mediaId: string): Promise<void> {
-		if (this.busy) return;
-		this.setBusy(true, 'Deleting attachment…');
-		try {
+		await this.runAction('Deleting attachment…', 'Could not delete attachment', async () => {
 			this.applyState(await api<StatePayload>(`/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' }));
-		} catch (err) {
-			toast(`Could not delete attachment: ${(err as Error).message}`, 'err');
-		} finally {
-			this.setBusy(false);
-		}
+		});
 	}
 }

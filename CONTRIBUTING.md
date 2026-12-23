@@ -1,9 +1,11 @@
 # Contributing
 
-This is a finished reference implementation. Planned maintainer work is limited to bug fixes,
-Venice.ai API changes, and default-model updates. Larger changes belong in a fork under the MIT
-License. Read [PHILOSOPHY.md](PHILOSOPHY.md) for product rules and
-[ARCHITECTURE.md](ARCHITECTURE.md) for the code map.
+This is a small reference implementation, not a product intended for mass distribution. The
+maintainer would rather see the idea used as inspiration for a proper project; larger changes belong
+in a fork under the MIT License. Planned maintainer work is limited to bug fixes, Venice.ai API
+changes, default-model updates, and occasional prompt and code polish when weak spots turn up. Read
+[PHILOSOPHY.md](PHILOSOPHY.md) for product rules and [ARCHITECTURE.md](ARCHITECTURE.md) for the code
+map.
 
 ## Workflow
 
@@ -26,9 +28,10 @@ Electron packaging change.
 
 ## Scope
 
-Fixes, Venice API adaptations, model-default updates, tests and documentation fit this repository.
-Other providers, scenarios, multiple characters/games, background or automatic AI work, cloud sync,
-telemetry, monetization, other operating systems and installers should be forks.
+Fixes, Venice API adaptations, model-default updates, occasional prompt and code polish, tests and
+documentation fit this repository. Other providers, scenarios, multiple characters/games, background
+or automatic AI work, cloud sync, telemetry, monetization, other operating systems and installers
+should be forks.
 
 ## Rules
 

@@ -2,10 +2,11 @@
  * Narrator sampling parameters as an extensible name/value dictionary.
  *
  * The app no longer owns a fixed list of sampling fields. It always sends the
- * defaults below plus whatever the player added in Settings, so a model that
- * needs an unusual knob (top_k, repetition_penalty, min_p, stop, ...) can be
- * tuned without a code change. Values are passed to the provider as written;
- * the player is responsible for provider-specific names and ranges.
+ * saved dictionary as written, so a model that needs an unusual knob (top_k,
+ * repetition_penalty, min_p, stop, reasoning_effort, ...) can be tuned without
+ * a code change. Settings starts from the defaults below; the player may edit
+ * or delete any row, and a deleted default stays deleted. Values are passed to
+ * the provider as written; the player is responsible for names and ranges.
  */
 export type NarratorParameterValue = string | number | boolean | string[] | number[];
 export type NarratorParameters = Record<string, NarratorParameterValue>;
@@ -14,6 +15,7 @@ export type NarratorParameters = Record<string, NarratorParameterValue>;
 export const NARRATOR_TEMPERATURE = 1;
 export const NARRATOR_TOP_P = 0.95;
 export const NARRATOR_MAX_COMPLETION_TOKENS = 8000;
+export const NARRATOR_REASONING_EFFORT = 'high';
 
 /** Upper bound on the dictionary, so one settings file cannot grow forever. */
 export const MAX_NARRATOR_PARAMETERS = 32;
@@ -25,11 +27,12 @@ const PARAMETER_NAME_PATTERN = /^[a-z0-9_]{1,64}$/;
 export const MAX_PARAMETER_STRING_CHARS = 2_000;
 const MAX_PARAMETER_ARRAY_ITEMS = 128;
 
-/** Sent on every narrator request and shown as editable rows in Settings. */
+/** Initial rows in Settings; once saved, the player's dictionary is authoritative. */
 export const DEFAULT_NARRATOR_PARAMETERS: NarratorParameters = {
 	temperature: NARRATOR_TEMPERATURE,
 	top_p: NARRATOR_TOP_P,
-	max_completion_tokens: NARRATOR_MAX_COMPLETION_TOKENS
+	max_completion_tokens: NARRATOR_MAX_COMPLETION_TOKENS,
+	reasoning_effort: NARRATOR_REASONING_EFFORT
 };
 
 export function isReservedParameterName(name: string): boolean {
@@ -83,17 +86,6 @@ export function describeParameterProblem(name: string, value: unknown): string |
 	return null;
 }
 
-/** Defaults first, so a saved file can override or extend them. */
-export function withDefaultNarratorParameters(
-	parameters: NarratorParameters | null | undefined
-): NarratorParameters {
-	const merged: NarratorParameters = { ...DEFAULT_NARRATOR_PARAMETERS };
-	for (const [name, value] of Object.entries(parameters ?? {})) {
-		merged[name] = value;
-	}
-	return merged;
-}
-
 /** Best-effort recovery for a hand-edited settings file. */
 export function sanitizeNarratorParameters(raw: unknown): NarratorParameters | undefined {
 	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
@@ -111,11 +103,6 @@ export function sanitizeNarratorParameters(raw: unknown): NarratorParameters | u
 
 const NUMBER_LITERAL = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 
-function stringifyValue(value: NarratorParameterValue): string {
-	if (typeof value === 'string') return value;
-	return JSON.stringify(value);
-}
-
 function parseScalar(trimmed: string): NarratorParameterValue | null {
 	if (NUMBER_LITERAL.test(trimmed)) {
 		const parsed = Number(trimmed);
@@ -128,8 +115,8 @@ function parseScalar(trimmed: string): NarratorParameterValue | null {
 
 /**
  * Turn what the player typed into a JSON value: a number, true/false, a JSON
- * array or object, or the text itself. Never throws; the caller reports the
- * message next to the field.
+ * array, or the text itself. Never throws; the caller reports the message
+ * next to the field.
  */
 export function parseParameterValueText(text: string): { value: NarratorParameterValue } | { error: string } {
 	const trimmed = text.trim();
@@ -145,7 +132,7 @@ export function parseParameterValueText(text: string): { value: NarratorParamete
 		}
 		const normalized = normalizeParameterValue(parsed);
 		if (normalized === null) {
-			return { error: 'JSON must be an array or object of numbers, strings or true/false' };
+			return { error: 'JSON must be an array of numbers or strings' };
 		}
 		return { value: normalized };
 	}
@@ -155,7 +142,8 @@ export function parseParameterValueText(text: string): { value: NarratorParamete
 	return { value: trimmed };
 }
 
-/** Row text for the settings form, so a saved array or object stays editable. */
+/** Row text for the settings form, so a saved array stays editable. */
 export function parameterValueToText(value: NarratorParameterValue): string {
-	return stringifyValue(value);
+	if (typeof value === 'string') return value;
+	return JSON.stringify(value);
 }

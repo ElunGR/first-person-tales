@@ -1,4 +1,4 @@
-/** Global toast state (module-level runes). Port of toast() from app.js. */
+/** Global toast state (module-level runes). */
 
 let message = $state('');
 let kind = $state<'ok' | 'err'>('ok');

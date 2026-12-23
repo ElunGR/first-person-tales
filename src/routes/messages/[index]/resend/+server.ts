@@ -3,7 +3,7 @@ import { parseBody, parseIndex, stateResponse, validateMessageTarget } from '$li
 import { apiHandler } from '$lib/server/api';
 import { resend } from '$lib/server/game';
 import { runLlmOperation } from '$lib/server/llmOperation';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { MessageUpdateSchema } from '$lib/server/models';
 import { getSession } from '$lib/server/session';
 
@@ -11,9 +11,6 @@ import { getSession } from '$lib/server/session';
 export const POST = apiHandler(async ({ params, request }) => {
 	const index = parseIndex(params.index);
 	const body = await parseBody(request, MessageUpdateSchema);
-	await sessionLock.runExclusive(() => {
-		validateMessageTarget(getSession(), index, body.message_id);
-	});
 	const result = await runLlmOperation(request, (llm, signal) =>
 		sessionLock.runExclusive(async () => {
 			const s = getSession();

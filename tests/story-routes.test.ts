@@ -11,7 +11,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_CHARACTER_DESCRIPTION_CHARS, MAX_WORLD_DESCRIPTION_CHARS } from '../src/lib/descriptions';
 import { newMessage } from '../src/lib/server/models';
-import { resetDataDir, setDataDir } from '../src/lib/server/paths';
+import { localPromptsPath, resetDataDir, setDataDir } from '../src/lib/server/paths';
+import { clearPromptCache } from '../src/lib/server/prompts';
 import { Session, setSession } from '../src/lib/server/session';
 import { useTempPromptRoot } from './helpers';
 
@@ -135,6 +136,17 @@ describe('character route validation', () => {
 		}) } as never);
 
 		expect(response.status).toBe(409);
+	});
+
+	it('reports a broken local prompts file as a readable server error', async () => {
+		fs.writeFileSync(localPromptsPath(), 'narrator: changed\n');
+		clearPromptCache();
+		const { GET } = await import('../src/routes/character/+server');
+
+		const response = await GET({} as never);
+
+		expect(response.status).toBe(500);
+		expect((await response.json()).detail).toContain('may only override');
 	});
 });
 

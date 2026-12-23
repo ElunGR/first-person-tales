@@ -123,4 +123,27 @@ describe('game import', () => {
 		expect((await postImport(exported() as object, false)).status).toBe(400);
 		expect(old.toDict()).toEqual(before);
 	});
+
+	it('backs up a current game larger than the import limit and keeps five pre-import backups', async () => {
+		const payload = createGameExport(sampleSession()) as unknown as Record<string, unknown>;
+		const large = new Session({
+			messages: Array.from({ length: 90 }, () => newMessage({ role: 'user', content: 'x'.repeat(50_000) }))
+		});
+		setSession(large);
+		fs.mkdirSync(backupsDir(), { recursive: true });
+		for (let index = 0; index < 6; index += 1) {
+			fs.writeFileSync(
+				path.join(backupsDir(), `game.pre-import-2026010${index}T000000000000Z-old.json`),
+				'{}'
+			);
+		}
+
+		const response = await postImport(payload);
+
+		expect(response.status).toBe(200);
+		const backups = fs.readdirSync(backupsDir()).filter((name) => name.startsWith('game.pre-import-'));
+		expect(backups).toHaveLength(5);
+		const sizes = backups.map((name) => fs.statSync(path.join(backupsDir(), name)).size);
+		expect(Math.max(...sizes)).toBeGreaterThan(4 * 1024 * 1024);
+	});
 });

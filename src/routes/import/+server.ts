@@ -1,17 +1,43 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { json } from '@sveltejs/kit';
 import { apiHandler, stateResponse } from '$lib/server/api';
 import { MAX_IMPORT_BODY_BYTES } from '$lib/server/config';
+import { recordWarning } from '$lib/server/diagnostics';
 import { createGameExport } from '$lib/server/gameArchive';
 import { assertNoPendingGameImport, commitGameImport, writeImportFileAtomic } from '$lib/server/gameImportTransaction';
 import { HttpError } from '$lib/server/http';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { GameExportSchema } from '$lib/server/models';
 import { backupsDir } from '$lib/server/paths';
 import { clearPromptCache, serializeGameDescriptions } from '$lib/server/prompts';
 import { cleanupUnreferencedMediaFiles, getSession, Session, setSession, validateSessionIntegrity } from '$lib/server/session';
 import { utcStamp } from '$lib/server/time';
+
+const PRE_IMPORT_BACKUPS_KEEP = 5;
+const PRE_IMPORT_BACKUP_RE = /^game\.pre-import-.*\.json$/;
+
+/** Keep the backup directory bounded; best effort, the backup itself is already written. */
+function rotatePreImportBackups(): void {
+	try {
+		const directory = backupsDir();
+		const names = fs
+			.readdirSync(directory)
+			.filter((name) => PRE_IMPORT_BACKUP_RE.test(name))
+			.sort()
+			.reverse();
+		for (const name of names.slice(PRE_IMPORT_BACKUPS_KEEP)) {
+			try {
+				fs.unlinkSync(path.join(directory, name));
+			} catch {
+				// Best effort.
+			}
+		}
+	} catch {
+		// Best effort.
+	}
+}
 
 /** Validate first; back up and restore history plus descriptions as one operation. */
 export const POST = apiHandler(async ({ request }) => {
@@ -60,9 +86,11 @@ export const POST = apiHandler(async ({ request }) => {
 		assertNoPendingGameImport();
 		// A portable backup can itself be imported to switch back, including both descriptions.
 		try {
-			const backup = createGameExport(getSession());
+			// The current game may be larger than the import limit; it still needs a backup.
+			const backup = createGameExport(getSession(), { requireImportable: false });
 			const target = path.join(backupsDir(), `game.pre-import-${utcStamp()}-${crypto.randomUUID()}.json`);
 			writeImportFileAtomic(target, Buffer.from(JSON.stringify(backup, null, 2), 'utf-8'));
+			rotatePreImportBackups();
 		} catch (error) {
 			if (error instanceof HttpError) throw error;
 			throw new HttpError(500, 'Could not back up the current game. Nothing was imported.');
@@ -78,7 +106,7 @@ export const POST = apiHandler(async ({ request }) => {
 			cleanupUnreferencedMediaFiles(candidate);
 		} catch {
 			// Import is committed. Cleanup must not turn success into an apparent failure.
-			console.warn('Game imported; old image cleanup will resume on the next app start.');
+			recordWarning('Game imported; old image cleanup will resume on the next app start.');
 		}
 		return stateResponse();
 	});

@@ -37,8 +37,8 @@ describe('media attachment route', () => {
 		const request = new Request('http://localhost/messages/0/media', {
 			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
 		});
-		let finishRead!: (value: unknown) => void;
-		vi.spyOn(request, 'json').mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+		let finishRead!: (value: string) => void;
+		vi.spyOn(request, 'text').mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
 		const pending = POST({ params: { index: '0' }, request } as never);
 		try {
 			const imported = await importGame({ request: new Request('http://localhost/import', {
@@ -51,7 +51,7 @@ describe('media attachment route', () => {
 			}) } as never);
 			expect(imported.status).toBe(200);
 		} finally {
-			finishRead(body);
+			finishRead(JSON.stringify(body));
 		}
 		const response = await pending;
 		expect(response.status).toBe(409);

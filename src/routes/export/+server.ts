@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { apiHandler } from '$lib/server/api';
 import { createGameExport, gameExportMarkdown } from '$lib/server/gameArchive';
 import { HttpError } from '$lib/server/http';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { getSession } from '$lib/server/session';
 
 /** Export story, summary state, and editable descriptions; images stay excluded. */

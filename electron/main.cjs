@@ -25,6 +25,7 @@ const { createKeyStore } = require('./keyStore.cjs');
 const { createLogger } = require('./logger.cjs');
 const { assertLocalOrigin, expectedOrigin } = require('./origin.cjs');
 const { readWindowState, saveWindowState, windowBounds } = require('./windowState.cjs');
+const { runSmoke } = require('./smoke.cjs');
 
 const { app, BrowserWindow, Menu, dialog, safeStorage, screen, session, shell } = electron;
 
@@ -153,6 +154,7 @@ async function bootstrap() {
 		return;
 	}
 	warnAboutFolderLocation();
+	installPermissionPolicy();
 	// Must run before the window exists: Chromium reads the profile dictionaries
 	// when the session's spell checker starts.
 	installSpellChecker();
@@ -248,6 +250,13 @@ function installSpellChecker() {
 	});
 }
 
+/** The game needs no camera, microphone, notifications or other browser permissions. */
+function installPermissionPolicy() {
+	const ses = session.defaultSession;
+	ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+	ses.setPermissionCheckHandler(() => false);
+}
+
 /** Own http.Server around adapter-node's handler, bound to a free local port. */
 async function startServer() {
 	const started = await new Promise((resolve, reject) => {
@@ -270,7 +279,6 @@ async function startServer() {
 			// instead of a silently weaker Origin check (docs/desktop-v2.md, 19).
 			process.env.ORIGIN = origin;
 			process.env.RPG_ROOT_DIR = rootDir;
-			process.env.RPG_DESKTOP = '1';
 
 			const keyStore = createKeyStore({
 				safeStorage,
@@ -384,7 +392,7 @@ function createWindow() {
 	});
 	window.webContents.on('did-finish-load', () => {
 		logger.write('game window loaded');
-		if (smokeMode) void runSmoke(window, smokeMode);
+		if (smokeMode) void runSmoke(window, smokeMode, shutdown);
 		else if (holdMs !== null) {
 			logger.write(`holding the window open for ${holdMs} ms`);
 			setTimeout(() => shutdown(0), holdMs);
@@ -519,132 +527,4 @@ function shutdown(exitCode = 0) {
 		clearTimeout(timer);
 		finish();
 	});
-}
-
-/**
- * Verification hook for CI and manual checks, never used by a normal launch:
- * --smoke-test reads the API, stores a throwaway key and reads it back;
- * --smoke-verify only reads it back after a restart.
- */
-async function runSmoke(window, mode) {
-	let passed = false;
-	try {
-		const script = `(async () => {
-			const readJson = async (response) => {
-				const text = await response.text();
-				try { return JSON.parse(text); } catch { return { raw: text }; }
-			};
-			const stateResponse = await fetch('/state');
-			const state = await readJson(stateResponse);
-			const before = await readJson(await fetch('/settings'));
-			const desktop = await readJson(await fetch('/desktop'));
-			${mode === 'full' ? `
-			const payload = {
-				narrator_parameters: before.narrator_parameters,
-				translation_language: before.translation_language,
-				image_style: before.image_style,
-				text_model: before.text_model,
-				image_model: before.image_model,
-				api_key: 'smoke-test-key'
-			};
-			const put = await fetch('/settings', {
-				method: 'PUT',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(payload)
-			});
-			const putBody = await readJson(put);
-			if (!put.ok) throw new Error('PUT /settings failed: ' + put.status + ' ' + JSON.stringify(putBody));
-			` : ''}
-			const after = await readJson(await fetch('/settings'));
-			// Story search: Ctrl+F opens the bar, a query is counted and Esc closes it.
-			const find = { opened: false, counter: '', matched: false, closed_on_escape: false };
-			const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
-			await sleep(150);
-			const findBar = document.querySelector('.find-bar');
-			if (findBar) {
-				find.opened = true;
-				const findInput = findBar.querySelector('.find-input');
-				const findCount = () => (findBar.querySelector('.find-count') || {}).textContent || '';
-				const typeQuery = async (value) => {
-					findInput.value = value;
-					findInput.dispatchEvent(new Event('input', { bubbles: true }));
-					await sleep(150);
-				};
-				await typeQuery('zzz-not-in-the-story');
-				find.counter = findCount();
-				const messages = Array.isArray(state.messages) ? state.messages : [];
-				const firstText = messages.length && typeof messages[0].content === 'string' ? messages[0].content : '';
-				const word = firstText.trim().split(/\s+/).find((item) => item.length >= 4);
-				if (word) {
-					await typeQuery(word);
-					find.matched = findCount() !== 'No results' && findCount() !== '';
-				}
-				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-				await sleep(150);
-				find.closed_on_escape = document.querySelector('.find-bar') === null;
-			}
-			const ui = { settings_opened: false, game_data: false, open_game_data: false, clear_service: false, clear_game: false, forget_key: false };
-			const settingsButton = [...document.querySelectorAll('button')].find(
-				(button) => button.textContent.trim() === 'Settings'
-			);
-			if (settingsButton) {
-				for (let attempt = 0; attempt < 50 && settingsButton.disabled; attempt += 1) {
-					await new Promise((resolve) => setTimeout(resolve, 100));
-				}
-				if (!settingsButton.disabled) {
-					settingsButton.click();
-					for (let attempt = 0; attempt < 50; attempt += 1) {
-						const modal = document.getElementById('settingsModal');
-						if (modal && !modal.classList.contains('hidden')) {
-							ui.settings_opened = true;
-							break;
-						}
-						await new Promise((resolve) => setTimeout(resolve, 100));
-					}
-					const modal = document.getElementById('settingsModal');
-					const text = modal ? modal.innerText : '';
-					// The section heading is uppercased by CSS, so compare case-insensitively.
-					ui.game_data = text.toUpperCase().includes('GAME DATA');
-					ui.open_game_data = text.includes('Open game data');
-					ui.clear_service = text.includes('Clear service files');
-					ui.clear_game = text.includes('Clear all game data');
-					ui.forget_key = text.includes('Forget key');
-				}
-			}
-			return {
-				title: document.title,
-				state_status: stateResponse.status,
-				message_count: Array.isArray(state.messages) ? state.messages.length : -1,
-				key_source: after.key_source,
-				key_configured: after.key_configured === true,
-				text_model: after.text_model,
-				desktop: desktop.desktop === true,
-				data_dir: desktop.data_dir,
-				find,
-				ui
-			};
-		})()`;
-		const result = await window.webContents.executeJavaScript(script);
-		console.log(`SMOKE_RESULT ${JSON.stringify({ ok: true, mode, result })}`);
-		passed =
-			result?.state_status === 200 &&
-			result?.key_configured === true &&
-			(mode === 'verify' ||
-				(result.ui?.settings_opened === true &&
-					result.ui?.game_data === true &&
-					result.ui?.clear_game === true &&
-					result.find?.opened === true &&
-					result.find?.counter === 'No results' &&
-					result.find?.closed_on_escape === true));
-	} catch (error) {
-		console.log(
-			`SMOKE_RESULT ${JSON.stringify({
-				ok: false,
-				mode,
-				error: String(error?.message ?? error)
-			})}`
-		);
-	}
-	shutdown(passed ? 0 : 1);
 }

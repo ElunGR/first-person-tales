@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { stateResponse } from '$lib/server/api';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 
 export async function GET() {
 	// Snapshot under the lock so concurrent writers cannot tear the view.

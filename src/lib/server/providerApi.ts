@@ -1,7 +1,4 @@
-/**
- * Provider catalog and shared Venice request handling.
- * Port of backend/provider_api.py.
- */
+/** Provider catalog and shared Venice request handling. */
 import { APPLICATION_USER_AGENT, VENICE_API_BASE } from './config';
 import { getApiKey } from './keyring';
 import type { AppSettings } from './settings';
@@ -57,7 +54,8 @@ function retryDelay(headers: Headers, attempt: number): number {
 	}
 	const reset = headers.get('x-ratelimit-reset-requests');
 	if (reset) {
-		let delay = Number(reset) - Date.now() / 1000;
+		// Venice reports this reset as a Unix timestamp in milliseconds.
+		let delay = (Number(reset) - Date.now()) / 1000;
 		if (!Number.isFinite(delay)) delay = 0;
 		if (delay >= 0) return Math.min(delay, 30.0);
 	}
@@ -128,7 +126,7 @@ async function providerHeaders(): Promise<Record<string, string>> {
 	return { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
 }
 
-/** Python `a or b` truthiness (empty arrays/strings fall through). */
+/** Truthy fallback for provider fields (empty arrays/strings fall through). */
 function orValue(a: unknown, b: unknown): unknown {
 	if (a === null || a === undefined || a === '' || a === 0 || a === false) return b;
 	if (Array.isArray(a) && a.length === 0) return b;
@@ -233,13 +231,10 @@ function catalogMetadata(row: Record<string, unknown>, item: Record<string, unkn
 
 	// TEE and E2EE exist for text models only; the flag alone does not mean this
 	// app can use the encrypted flow, so the dialog words it carefully.
-	if (row['supports_e2ee'] === undefined && capabilities['supportsE2EE'] === true) {
+	if (capabilities['supportsE2EE'] === true) {
 		row['supports_e2ee'] = true;
 	}
-	if (
-		row['supports_tee_attestation'] === undefined &&
-		capabilities['supportsTeeAttestation'] === true
-	) {
+	if (capabilities['supportsTeeAttestation'] === true) {
 		row['supports_tee_attestation'] = true;
 	}
 }

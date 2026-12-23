@@ -1,6 +1,6 @@
-/** UTC timestamp helpers matching the Python original's formats. */
+/** Compact UTC timestamp helpers used in file names and stored dates. */
 
-/** Equivalent of Python strftime("%Y%m%dT%H%M%S%fZ"), e.g. 20260822T153045123000Z. */
+/** Compact sortable stamp, e.g. 20260822T153045123000Z (microsecond width). */
 export function utcStamp(date: Date = new Date()): string {
 	const iso = date.toISOString(); // 2026-08-22T15:30:45.123Z
 	const head = iso.slice(0, 19).replace(/[-:]/g, '');
@@ -8,7 +8,7 @@ export function utcStamp(date: Date = new Date()): string {
 	return `${head}${fraction}Z`;
 }
 
-/** Equivalent of datetime.now(timezone.utc).replace(microsecond=0).isoformat(). */
+/** Current UTC time as an ISO string without fractional seconds. */
 export function utcNowIso(): string {
 	return new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00');
 }

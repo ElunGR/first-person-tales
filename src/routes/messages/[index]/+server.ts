@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { parseBody, parseIndex, parseOptionalBody, stateResponse, validateMessageTarget } from '$lib/server/api';
 import { apiHandler } from '$lib/server/api';
 import { HttpError } from '$lib/server/http';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { MessageTargetSchema, MessageUpdateSchema } from '$lib/server/models';
 import { getSession } from '$lib/server/session';
 

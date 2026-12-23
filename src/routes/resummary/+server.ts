@@ -3,7 +3,7 @@ import { stateResponse } from '$lib/server/api';
 import { apiHandler } from '$lib/server/api';
 import { resummary } from '$lib/server/game';
 import { runLlmOperation } from '$lib/server/llmOperation';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { getSession } from '$lib/server/session';
 
 export const POST = apiHandler(async ({ request }) => {

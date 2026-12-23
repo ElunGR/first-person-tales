@@ -19,6 +19,10 @@ export function jsonError(status: number, detail: unknown): Response {
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 
+export function isUnsafeMethod(method: string): boolean {
+	return UNSAFE_METHODS.has(method);
+}
+
 function acceptsJsonContentType(request: Request): boolean {
 	const contentType = request.headers.get('content-type');
 	return contentType !== null && contentType.split(';', 1)[0].trim().toLowerCase() === 'application/json';

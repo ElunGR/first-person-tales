@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import { apiHandler, parseBody } from '$lib/server/api';
 import { HttpError } from '$lib/server/http';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { WorldDescriptionSchema } from '$lib/server/models';
 import { getWorldDescription, saveWorldDescription } from '$lib/server/prompts';
 import { getGameRevision, getSession } from '$lib/server/session';

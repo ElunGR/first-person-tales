@@ -1,4 +1,4 @@
-/** Chat text formatting. Port of escapeHtml/formatChatHtml from app.js. */
+/** Chat text formatting: escape HTML, then apply a few literal markup rules. */
 
 export function escapeHtml(raw: string): string {
 	// Both quote styles are encoded so the result stays inert even if a caller

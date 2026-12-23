@@ -4,7 +4,7 @@ import { apiHandler } from '$lib/server/api';
 import { prepareMediaText } from '$lib/server/game';
 import { HttpError } from '$lib/server/http';
 import { runLlmOperation } from '$lib/server/llmOperation';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { MediaPrepareRequestSchema } from '$lib/server/models';
 import { getSession } from '$lib/server/session';
 
@@ -14,9 +14,6 @@ export const POST = apiHandler(async ({ params, request }) => {
 	if (!body.instruction.trim()) {
 		throw new HttpError(400, 'describe the specific subject or moment to show before preparing media');
 	}
-	await sessionLock.runExclusive(() => {
-		validateMessageTarget(getSession(), index, body.message_id);
-	});
 	const text = await runLlmOperation(request, (llm, signal) =>
 		sessionLock.runExclusive(() => {
 			validateMessageTarget(getSession(), index, body.message_id);

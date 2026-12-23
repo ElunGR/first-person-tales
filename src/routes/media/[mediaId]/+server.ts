@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { stateResponse } from '$lib/server/api';
 import { apiHandler } from '$lib/server/api';
-import { sessionLock } from '$lib/server/lock';
+import { sessionLock } from '$lib/server/mutex';
 import { getSession } from '$lib/server/session';
 
 export const DELETE = apiHandler(async ({ params }) => {

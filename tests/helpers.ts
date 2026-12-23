@@ -7,6 +7,24 @@ import { resetDataDir, setDataDir } from '../src/lib/server/paths';
 import { clearPendingMediaFilesForTests } from '../src/lib/server/mediaIo';
 import { clearPromptCache } from '../src/lib/server/prompts';
 import { Session, setSession } from '../src/lib/server/session';
+import type { CredentialStore } from '../src/lib/server/keyring';
+
+/** In-memory credential store shared by tests; never reaches the OS keychain. */
+export class MemoryCredentialStore implements CredentialStore {
+	private values = new Map<string, string>();
+
+	async getPassword(account: string): Promise<string | null> {
+		return this.values.get(account) ?? null;
+	}
+
+	async setPassword(account: string, password: string): Promise<void> {
+		this.values.set(account, password);
+	}
+
+	async deletePassword(account: string): Promise<boolean> {
+		return this.values.delete(account);
+	}
+}
 
 export function useTempDataDir() {
 	const state = { dir: '' };

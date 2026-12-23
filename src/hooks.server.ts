@@ -1,17 +1,15 @@
 /**
- * Server middleware: session bootstrap, recovery-lock, request IDs,
+ * Server middleware: session bootstrap, recovery lock, request IDs,
  * failure journaling and JSON error mapping.
- * Port of the FastAPI lifespan + middleware from backend/main.py.
  */
 import crypto from 'node:crypto';
 import type { Handle } from '@sveltejs/kit';
 import { recordFailure } from '$lib/server/diagnostics';
-import { HttpError, jsonError, validateUnsafeRequest } from '$lib/server/http';
+import { HttpError, isUnsafeMethod, jsonError, validateUnsafeRequest } from '$lib/server/http';
 import { loadOrCreate, recoveryMessage } from '$lib/server/session';
 import { assertNoPendingGameImport } from '$lib/server/gameImportTransaction';
 
-// FastAPI ran load_or_create() in its lifespan hook; SvelteKit imports this
-// module once when the server (dev or node build) starts.
+// SvelteKit imports this module once when the server (dev or node build) starts.
 loadOrCreate();
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -21,11 +19,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 		assertNoPendingGameImport();
 		const method = event.request.method;
 		const pathname = event.url.pathname;
-		if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
+		if (isUnsafeMethod(method)) {
 			validateUnsafeRequest(event.request, event.url.origin, pathname);
 		}
 		// While recovery is pending, only /reset may mutate anything.
-		if (recoveryMessage() && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) && pathname !== '/reset') {
+		if (recoveryMessage() && isUnsafeMethod(method) && pathname !== '/reset') {
 			response = jsonError(409, recoveryMessage());
 		} else {
 			response = await resolve(event);
