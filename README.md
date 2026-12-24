@@ -124,7 +124,7 @@ npm run dist:win       # build portable Windows zip in release/
 
 Built with SvelteKit, Svelte 5, TypeScript, and the Venice API. See [PHILOSOPHY.md](PHILOSOPHY.md)
 for design principles, [ARCHITECTURE.md](ARCHITECTURE.md) for how the application is put together,
-and [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull-request rules.
+and [CONTRIBUTING.md](CONTRIBUTING.md) for bug-reporting guidance.
 
 ## License
 
